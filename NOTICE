@@ -1,0 +1,31 @@
+pdf0
+Copyright forkable-co and contributors.
+
+This product is licensed under the Mozilla Public License 2.0 (see LICENSE).
+
+It is a server-side fork/repackaging of PdfCraft (https://github.com/storytold/pdfcraft,
+MIT OR Apache-2.0), consumed via the forkable-co fork at
+https://github.com/forkable-co/pdfcraft and its storytold/craft-libs dependencies.
+
+Third-party components compiled into pdf0's binaries keep their own licences; the
+full set with licence texts is generated into THIRD-PARTY-NOTICES.txt
+(cargo-about; run scripts/gen-notices.sh to regenerate).
+
+------------------------------------------------------------------------------
+Vendored third-party crates (under vendor/)
+------------------------------------------------------------------------------
+
+A git-dependency consumer does not inherit the PdfCraft engine's own
+[patch.crates-io] table, so pdf0 vendors the patched crates the engine's headless
+PDF read/raster path requires, byte-for-byte as the engine ships them. Each keeps
+its upstream licence and notice:
+
+  * vendor/lopdf        — MIT (see vendor/lopdf/LICENSE).
+                          A PDF object model/parser; PdfCraft's patched copy.
+  * vendor/vello_common — Apache-2.0 OR MIT (see vendor/vello_common/LICENSE-*).
+                          Shared types for the Vello CPU renderer.
+  * vendor/vello_cpu    — Apache-2.0 OR MIT (see vendor/vello_cpu/LICENSE-*).
+                          The CPU rasteriser PdfCraft's `hayro` render path draws with.
+
+Upstream: lopdf (https://github.com/J-F-Liu/lopdf),
+vello_common / vello_cpu (https://github.com/linebender/vello).

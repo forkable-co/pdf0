@@ -1,0 +1,39 @@
+[package]
+name = "pdf0-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "pdf0 backend: PdfCraft's PDF engine on the forkable platform (Axum + Postgres RLS)."
+
+[[bin]]
+name = "pdf0-server"
+path = "src/main.rs"
+
+[dependencies]
+zero-tenant.workspace = true
+zero-http.workspace = true
+reqwest.workspace = true
+zero-auth = { workspace = true, features = ["pg"] }
+zero-authz.workspace = true
+zero-command.workspace = true
+async-trait.workspace = true
+tower-sessions.workspace = true
+tower-sessions-sqlx-store.workspace = true
+pdfcraft-automation.workspace = true
+pdf0-doc.workspace = true
+tempfile.workspace = true
+axum.workspace = true
+tokio.workspace = true
+# Specified in full (not via workspace) so the `migrate` feature is on for the
+# embedded migrations; features union with other crates' sqlx to one 0.9 build.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "migrate", "macros"] }
+uuid.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+utoipa.workspace = true
+tower-http.workspace = true
+jsonwebtoken.workspace = true

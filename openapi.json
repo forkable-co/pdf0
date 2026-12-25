@@ -1,0 +1,1064 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "pdf0 API",
+    "description": "Multi-tenant PdfCraft PDF service on the forkable platform.",
+    "license": {
+      "name": "MPL-2.0",
+      "identifier": "MPL-2.0"
+    },
+    "version": "0.0.0"
+  },
+  "paths": {
+    "/v1/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Log in with email + password. Hardened per the auth standard: a per-account\nlockout, a constant-time verify (`verify_credential`) that spends argon2 time\neven for an unknown account, and an identical `401` for \"no such user\" and\n\"wrong password\" — so login is not a user-enumeration oracle.",
+        "operationId": "login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Logged in; session started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown account or wrong password (indistinguishable)"
+          },
+          "429": {
+            "description": "Account temporarily locked out"
+          }
+        }
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "logout",
+        "responses": {
+          "200": {
+            "description": "Session cleared"
+          }
+        }
+      }
+    },
+    "/v1/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "description": "The current session's identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No active session"
+          }
+        }
+      }
+    },
+    "/v1/auth/signup": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Create the first user of a new org, make them a member, and log them in.",
+        "operationId": "signup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Org + first user created; session started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (e.g. password too short)"
+          },
+          "409": {
+            "description": "Email already registered"
+          }
+        }
+      }
+    },
+    "/v1/commands": {
+      "get": {
+        "tags": [
+          "commands"
+        ],
+        "summary": "`GET /v1/commands` — the server-level command catalogue.",
+        "operationId": "list_commands",
+        "responses": {
+          "200": {
+            "description": "The command catalogue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CommandMetaDoc"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No active session"
+          }
+        }
+      }
+    },
+    "/v1/convert": {
+      "post": {
+        "tags": [
+          "engine"
+        ],
+        "operationId": "convert",
+        "requestBody": {
+          "description": "Raw PDF bytes",
+          "content": {
+            "application/pdf": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Parse summary + round-trip proof",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConvertResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body is not a parseable PDF"
+          }
+        }
+      }
+    },
+    "/v1/documents": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`GET /v1/documents` — the documents in the caller's tenant that the caller may\n`view` (RLS scopes to the tenant; authz filters within it).",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "Documents the caller may view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DocumentSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No active session"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`POST /v1/documents` — create a document. An empty body makes a blank one-page\nPDF; a non-empty body is parsed as PDF and stored. Caller becomes its `owner`.",
+        "operationId": "create",
+        "parameters": [
+          {
+            "name": "x-title",
+            "in": "header",
+            "description": "Optional document title",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Raw PDF bytes, or empty for a blank document",
+          "content": {
+            "application/pdf": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Document stored; caller is owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedDocument"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body is not a parseable PDF"
+          },
+          "401": {
+            "description": "No active session"
+          }
+        }
+      }
+    },
+    "/v1/documents/import": {
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`POST /v1/documents/import` — import an uploaded PDF (a non-empty body is\nrequired). Equivalent to `create` with bytes, named for clarity at the call\nsite; the title defaults from `x-filename`.",
+        "operationId": "import",
+        "parameters": [
+          {
+            "name": "x-title",
+            "in": "header",
+            "description": "Optional document title",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "x-filename",
+            "in": "header",
+            "description": "Original file name (used as the title if x-title is absent)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Raw PDF bytes",
+          "content": {
+            "application/pdf": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Document stored; caller is owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedDocument"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body is empty or not a parseable PDF"
+          },
+          "401": {
+            "description": "No active session"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`GET /v1/documents/{id}` — one document's metadata, if the caller may view it.",
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Document metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentSummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not viewable by the caller"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}/commands": {
+      "post": {
+        "tags": [
+          "commands"
+        ],
+        "summary": "`POST /v1/documents/{id}/commands` — run one command against the document.",
+        "operationId": "run_command",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Command ran; current/bumped version + result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown command or invalid parameters"
+          },
+          "403": {
+            "description": "A writing command but caller lacks edit"
+          },
+          "404": {
+            "description": "Document not found or not viewable"
+          },
+          "409": {
+            "description": "Stale expected_version (concurrent write)"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}/download": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`GET /v1/documents/{id}/download[?format=ext]` — the document as a downloadable\nfile: the stored PDF by default, or converted via the engine's exporters.",
+        "operationId": "get_download",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Target format (pdf, docx, pptx, html, rtf, md, txt); default is pdf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The document's bytes in the chosen format",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unsupported target format"
+          },
+          "404": {
+            "description": "Not found, or not viewable by the caller"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}/grants": {
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`POST /v1/documents/{id}/grants` — grant a user a relation on the document.\nRequires the caller to hold `manage` (i.e. be an owner).",
+        "operationId": "add_grant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Grant applied"
+          },
+          "400": {
+            "description": "Unknown relation"
+          },
+          "403": {
+            "description": "Caller lacks manage"
+          },
+          "404": {
+            "description": "Not found or not viewable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`DELETE /v1/documents/{id}/grants` — revoke a user's relation. Requires `manage`.",
+        "operationId": "remove_grant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Grant revoked"
+          },
+          "403": {
+            "description": "Caller lacks manage"
+          },
+          "404": {
+            "description": "Not found or not viewable"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}/inspect": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`GET /v1/documents/{id}/inspect` — a trimmed overview of the document (pages,\nmetadata, form/annotation/font counts). View-gated, stateless.",
+        "operationId": "document_inspect",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Document overview"
+          },
+          "404": {
+            "description": "Document not viewable"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}/pages": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`GET /v1/documents/{id}/pages` — how many pages the document has.",
+        "operationId": "page_info",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page count and the version it reflects",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not viewable"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}/pages/{page}": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`GET /v1/documents/{id}/pages/{page}` — one page (1-based) rendered to PNG.",
+        "operationId": "page_png",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "description": "1-based page number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "dpi",
+            "in": "query",
+            "description": "Render resolution (24–600, default 96)",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page rendered to PNG",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Document not viewable, or page out of range"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}/raw": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`GET /v1/documents/{id}/raw` — the stored PDF bytes, if the caller may view it.\nThis is the open-format export (no lock-in) and what a viewer loads.",
+        "operationId": "get_raw",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stored PDF bytes",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not viewable by the caller"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}/text": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "`GET /v1/documents/{id}/text` — extracted page text. View-gated, stateless.",
+        "operationId": "document_text",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "pages",
+            "in": "query",
+            "description": "Comma-separated 1-based page numbers (default: all)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Extracted text"
+          },
+          "404": {
+            "description": "Document not viewable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AuthResponse": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "tenant_id"
+        ],
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CommandMetaDoc": {
+        "type": "object",
+        "description": "OpenAPI mirror of `zero_command::CommandMeta` (an external type that cannot\nderive `ToSchema` here), so the catalogue's shape is in the published contract.",
+        "required": [
+          "id",
+          "summary",
+          "params",
+          "writes",
+          "risk"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "params": {
+            "type": "string"
+          },
+          "risk": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "writes": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CommandResult": {
+        "type": "object",
+        "required": [
+          "version",
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "object"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ConvertResponse": {
+        "type": "object",
+        "required": [
+          "parsed",
+          "pages",
+          "bytes_in",
+          "text_preview",
+          "roundtrip_bytes",
+          "roundtrip_ok"
+        ],
+        "properties": {
+          "bytes_in": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "parsed": {
+            "type": "boolean"
+          },
+          "roundtrip_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "roundtrip_ok": {
+            "type": "boolean"
+          },
+          "text_preview": {
+            "type": "string"
+          }
+        }
+      },
+      "CreatedDocument": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "pages",
+          "byte_len",
+          "version"
+        ],
+        "properties": {
+          "byte_len": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Optimistic-concurrency token; a freshly created document is at version 1."
+          }
+        }
+      },
+      "DocumentSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "format",
+          "byte_len",
+          "page_count",
+          "created_at",
+          "version"
+        ],
+        "properties": {
+          "byte_len": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "page_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Optimistic-concurrency token; pass it back on a write to guard against a\nconcurrent edit (see `routes::commands`)."
+          }
+        }
+      },
+      "GrantReq": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "relation"
+        ],
+        "properties": {
+          "relation": {
+            "type": "string",
+            "description": "One of `viewer`, `editor`, `owner`."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "LoginReq": {
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "PageInfo": {
+        "type": "object",
+        "required": [
+          "count",
+          "version"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of pages (at least 1 for a valid PDF)."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The document version these pages reflect; the viewer cache-busts page image\nURLs on it (an edit bumps the version, so changed pages refetch)."
+          }
+        }
+      },
+      "RunReq": {
+        "type": "object",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "Command id to run (see `GET /v1/commands`)."
+          },
+          "expected_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optimistic-concurrency guard for a writing command: the `version` the\nclient last read. Absent = unconditional write."
+          },
+          "params": {
+            "type": "object",
+            "description": "Command parameters; shape depends on the command."
+          }
+        }
+      },
+      "SignupReq": {
+        "type": "object",
+        "required": [
+          "email",
+          "display_name",
+          "password",
+          "org_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "org_name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "description": "Plaintext password; at least 8 characters."
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "auth",
+      "description": "Session authentication"
+    },
+    {
+      "name": "documents",
+      "description": "Tenant-scoped documents with per-document sharing"
+    },
+    {
+      "name": "commands",
+      "description": "Document command catalogue and execution"
+    },
+    {
+      "name": "engine",
+      "description": "Stateless engine proof"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+[package]
+name = "pdf0-doc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared engine-only PDF logic for pdf0: the format gateway + document read model."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

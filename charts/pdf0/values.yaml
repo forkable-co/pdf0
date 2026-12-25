@@ -1,0 +1,89 @@
+# Default values for pdf0.
+
+image:
+  repository: ghcr.io/forkable-co/pdf0
+  # tag defaults to the chart's appVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+# Sessions are stored in Postgres (tower-sessions-sqlx-store), so they survive a
+# restart and are shared across replicas; v0 opens the engine per request (no warm
+# per-pod state), so replicaCount may be raised freely.
+
+service:
+  type: ClusterIP
+  port: 8099
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: pdf0.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
+
+# --- Database -------------------------------------------------------------------
+# pdf0 MUST connect as a NOSUPERUSER role or Postgres RLS (tenant isolation) is
+# silently bypassed.
+postgresql:
+  # Bundle a single-instance Postgres in the release (turnkey self-host). Set to
+  # false and use externalDatabase for production / managed Postgres.
+  enabled: true
+  image: postgres:18
+  # Superuser used only to bootstrap + create the app role (not by pdf0 itself).
+  superuserPassword: ""   # REQUIRED when enabled (no default — it's a secret)
+  database: pdf0
+  # The NOSUPERUSER role pdf0 connects as (created by the init script).
+  appUser: pdf0_app
+  appPassword: ""         # REQUIRED when enabled (no default — it's a secret)
+  storage:
+    size: 8Gi
+    storageClassName: ""
+
+externalDatabase:
+  # Used when postgresql.enabled is false. Point at a NOSUPERUSER role.
+  # e.g. postgres://pdf0_app:...@db.example.org:5432/pdf0
+  url: ""
+
+# --- Shared identity (id0) ------------------------------------------------------
+# When part of a forkable suite behind id0, set `jwks` to id0's published JWKS so
+# pdf0 accepts id0 tokens (shared sign-in). Leave empty for a standalone pdf0
+# with its own password login. The umbrella chart wires this for you.
+id0:
+  # Prefer jwksUrl — fetched at startup, no paste. e.g.
+  #   https://id.example.org/realms/forkable/protocol/openid-connect/certs
+  jwksUrl: ""
+  # Or paste the JWKS JSON inline (used only when jwksUrl is empty).
+  jwks: ""
+  issuer: id0
+  audience: 0-suite
+
+# Extra env for the server (e.g. MAX_CONNECTIONS is set from here).
+env:
+  MAX_CONNECTIONS: "10"
+
+podSecurityContext:
+  fsGroup: 10001
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

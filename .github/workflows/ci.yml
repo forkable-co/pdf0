@@ -1,0 +1,87 @@
+name: CI
+
+# A `changes` job detects which parts of the tree a PR/push touched, and each
+# heavy job runs only when relevant — so a docs-only change doesn't trigger the
+# Rust tiers or the SPA build.
+#
+# backend: clippy (-D warnings), unit tests, and the RLS integration tier against
+# a Postgres service, via rust-ci. pdf0 connects as the NOSUPERUSER `pdf0_app`
+# role (RLS enforced); db/init/01-app-role.sql creates it as the superuser.
+#
+# web: the SPA build (`pnpm build`), via web-ci. v0 has no client-side wasm engine
+# (deferred), so the web build needs only Node/pnpm.
+#
+# license: cargo-deny enforces deny.toml's licence allow-list over the whole
+# dependency graph (licensing.md: permissive/weak-copyleft, MPL-compatible; no
+# GPL/AGPL).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # ready_for_review is added so marking a draft "ready" triggers the CI that
+    # the draft gate below skipped while it was a draft.
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  # paths-filter queries the PR's changed files via the API on pull_request
+  # events, which needs pull-requests: read (private-repo tokens don't get it by
+  # default).
+  pull-requests: read
+
+# A newer push to a PR branch cancels its older, now-stale run (the big saving on
+# active branches); every push to main keeps its own run_id group so main builds
+# always run to completion for the record.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            rust:
+              - '**/Cargo.toml'
+              - '**/Cargo.lock'
+              - 'crates/**'
+              - 'db/**'
+              - 'deny.toml'
+              - '.github/workflows/ci.yml'
+            web:
+              - 'web/**'
+              - 'openapi.json'
+              - '.github/workflows/ci.yml'
+
+  # The heavy tiers skip draft PRs (saving runs on work-in-progress), but still
+  # run on pushes to main and on non-draft PRs. `ready_for_review` (above) makes
+  # them run when a draft is marked ready.
+  backend:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    uses: forkable-co/0-common-actions/.github/workflows/rust-ci.yml@main
+    with:
+      db_user: pdf0
+      db_password: pdf0
+      db_name: pdf0
+      database_url: "postgres://pdf0_app:pdf0_app@localhost:5432/pdf0"
+      role_setup_sql: "db/init/01-app-role.sql"
+      integration: true
+      # Licence gate folded in (was a separate `license` job / runner). manifests
+      # defaults to Cargo.toml.
+      license_config: deny.toml
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    uses: forkable-co/0-common-actions/.github/workflows/web-ci.yml@main
+    with:
+      build_script: build

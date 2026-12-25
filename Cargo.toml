@@ -1,0 +1,95 @@
+[workspace]
+resolver = "2"
+members = ["crates/server", "crates/pdf0-doc"]
+# The vendored, patched third-party crates below are `[patch.crates-io]` path
+# entries, not workspace members.
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MPL-2.0"
+
+[workspace.dependencies]
+# --- Platform substrate (forkable-co 0-libs) ------------------------------------
+# All pinned to ONE rev merged on 0-libs `main` (0-contrib core.md §9); a rev move
+# is its own PR (versioning.md). 0-libs is public, so CI resolves it with no token.
+zero-tenant = { git = "https://github.com/forkable-co/0-libs", rev = "9eb2f49b130980ee9443ba9629b896989d741785" }
+zero-http = { git = "https://github.com/forkable-co/0-libs", rev = "9eb2f49b130980ee9443ba9629b896989d741785" }
+zero-auth = { git = "https://github.com/forkable-co/0-libs", rev = "9eb2f49b130980ee9443ba9629b896989d741785" }
+zero-authz = { git = "https://github.com/forkable-co/0-libs", rev = "9eb2f49b130980ee9443ba9629b896989d741785" }
+zero-command = { git = "https://github.com/forkable-co/0-libs", rev = "9eb2f49b130980ee9443ba9629b896989d741785" }
+
+# --- PdfCraft engine (byte-oriented PDF model + render + edit, driven server-side)
+# Forked into forkable-co/pdfcraft (from storytold/pdfcraft, MIT/Apache-2.0) and
+# pinned to one rev (pdfcraft v0.23.1), so pdf0 controls availability and can patch
+# upstream. The engine's own storytold/craft-libs git deps stay vetted third-party
+# upstreams (core.md rule 9), pinned by the engine's own manifest.
+#
+# `pdfcraft-engine` is the façade pdf0 drives: `Session` (open from bytes, hold a
+# `Document`, save back to bytes, render, export). `pdfcraft-automation` is the
+# headless tool set over it (`Automation::call(name, args)` + `tools()`), the whole
+# command catalogue bridged by one `engine.execute`. The egui `ui-egui` crate and
+# the desktop app are NOT pulled in (pdf0 is server-side); `pdfcraft-automation` is
+# taken with `default-features = false` to drop the MCP stdio transport (we expose
+# the same registry over HTTP).
+pdfcraft-engine = { git = "https://github.com/forkable-co/pdfcraft", rev = "3901956f65947cbbf6b8a44903014fa370c53ded" }
+pdfcraft-automation = { git = "https://github.com/forkable-co/pdfcraft", rev = "3901956f65947cbbf6b8a44903014fa370c53ded", default-features = false }
+pdfcraft-render = { git = "https://github.com/forkable-co/pdfcraft", rev = "3901956f65947cbbf6b8a44903014fa370c53ded" }
+# Shared engine-only PDF logic (format gateway + document read model), used by the
+# server and (later) a client WASM engine.
+pdf0-doc = { path = "crates/pdf0-doc" }
+
+# --- Third-party (versions aligned with 0-libs) ---------------------------------
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid"] }
+# Startup fetch of the identity provider's JWKS (ID0_JWKS_URL); rustls, no OpenSSL.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+async-trait = "0.1"
+# tower-sessions 0.15 = the axum-0.8-compatible line (axum-core 0.5). Sessions are
+# persisted in Postgres (tower-sessions-sqlx-store) so logins survive a restart and
+# span replicas.
+tower-sessions = "0.15"
+tower-sessions-sqlx-store = { version = "0.16", features = ["postgres"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# OpenAPI: derive the spec from the handler/type annotations (MIT/Apache-2.0).
+utoipa = { version = "5", features = ["uuid"] }
+# Static file serving for the built SPA under /app (MIT).
+tower-http = { version = "0.6", features = ["fs"] }
+# Validate id0-issued identity tokens (RS256) against id0's JWKS.
+jsonwebtoken = "9"
+# Confine the engine's file-based `Automation` to a per-process temp root.
+tempfile = "3"
+
+# --- Engine patch pins (mirror of forkable-co/pdfcraft's `[patch.crates-io]`) ----
+# The PdfCraft engine's PDF read/raster path (craft-libs `pdf`, driven by
+# `pdfcraft-render`) is written against storytold's forked `hayro*`/`krilla`/
+# `linesweeper`, not the crates.io releases — a git-dep consumer does NOT inherit
+# the engine's own `[patch]`, so without these the crates.io versions resolve and
+# craft-pdf fails to compile. These are the headless (non-GUI) subset of pdfcraft's
+# patch set; the egui/winit pins are deliberately omitted (pdf0 pulls in no GUI).
+# All at the one craft-libs rev the engine is pinned to.
+[patch.crates-io]
+# Only the hayro crates the headless render path actually resolves. (krilla,
+# linesweeper, hayro-cmap and hayro-postscript are in PdfCraft's full patch set but
+# are GUI/writer-path only and go unused here — cargo warns on an unused patch, so
+# they are omitted. Add one back if a new engine feature pulls it in.)
+hayro = { git = "https://github.com/storytold/craft-libs", rev = "7c33613bb36839aa0d4a471174e29d14babd4b26" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "7c33613bb36839aa0d4a471174e29d14babd4b26" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "7c33613bb36839aa0d4a471174e29d14babd4b26" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "7c33613bb36839aa0d4a471174e29d14babd4b26" }
+# The craft-libs `hayro` fork calls methods (`set_max_coverage`, `coverage_full`)
+# that exist only on PdfCraft's patched Vello; and the engine's COS layer needs the
+# patched `lopdf`. These are vendored under `vendor/` (MIT/Apache-2.0, recorded in
+# NOTICE) exactly as the engine ships them, since a git-dep consumer cannot reach
+# the engine's own vendored path patches.
+lopdf = { path = "vendor/lopdf" }
+vello_common = { path = "vendor/vello_common" }
+vello_cpu = { path = "vendor/vello_cpu" }
