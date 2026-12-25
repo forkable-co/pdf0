@@ -10,7 +10,7 @@ engine minor line pdf0 currently pins**, and **`PATCH` increments for pdf0's own
 changes**:
 
 - pdf0 pins the PdfCraft engine (`forkable-co/pdfcraft`) at an exact rev. While
-  that pin is on PdfCraft `0.21.x`, pdf0 releases are `v0.21.z`.
+  that pin is on PdfCraft `0.23.x`, pdf0 releases are `v0.23.z`.
 - Shipping pdf0 changes against the same engine → bump `PATCH` (`v0.21.0` →
   `v0.21.1`).
 - Adopting a new PdfCraft minor (its own rev-bump PR, per `versioning.md`) → move
