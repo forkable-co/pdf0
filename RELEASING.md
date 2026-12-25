@@ -11,10 +11,10 @@ changes**:
 
 - pdf0 pins the PdfCraft engine (`forkable-co/pdfcraft`) at an exact rev. While
   that pin is on PdfCraft `0.23.x`, pdf0 releases are `v0.23.z`.
-- Shipping pdf0 changes against the same engine → bump `PATCH` (`v0.21.0` →
-  `v0.21.1`).
+- Shipping pdf0 changes against the same engine → bump `PATCH` (`v0.23.0` →
+  `v0.23.1`).
 - Adopting a new PdfCraft minor (its own rev-bump PR, per `versioning.md`) → move
-  pdf0 to that minor and reset patch (`v0.21.3` → `v0.22.0`).
+  pdf0 to that minor and reset patch (`v0.23.3` → `v0.24.0`).
 
 Each release records the exact pinned PdfCraft rev (it's in `Cargo.toml` /
 `Cargo.lock` at the tagged commit; call it out in the release notes).
@@ -27,11 +27,11 @@ Releasing/tagging is irreversible — do it deliberately, from green `main`.
    ship (bump it first in its own PR if needed).
 2. Tag and push:
    ```bash
-   git tag v0.21.0        # MAJOR.MINOR = pinned PdfCraft minor
-   git push origin v0.21.0
+   git tag v0.23.0        # MAJOR.MINOR = pinned PdfCraft minor
+   git push origin v0.23.0
    ```
 3. The `release` workflow then:
-   - builds and pushes the image `ghcr.io/forkable-co/pdf0:0.21.0` (+ `:latest`);
+   - builds and pushes the image `ghcr.io/forkable-co/pdf0:0.23.0` (+ `:latest`);
    - packages and pushes the Helm chart to `oci://ghcr.io/forkable-co/charts/pdf0`
      at the same version;
    - creates the GitHub release with auto-generated notes and the chart `.tgz`.
@@ -42,7 +42,7 @@ and lints/packages the chart, so packaging breakage is caught before a tag.
 ## Deploying a release
 
 ```bash
-helm install pdf0 oci://ghcr.io/forkable-co/charts/pdf0 --version 0.21.0 \
+helm install pdf0 oci://ghcr.io/forkable-co/charts/pdf0 --version 0.23.0 \
   --set postgresql.superuserPassword=<pick-one> \
   --set postgresql.appPassword=<pick-one>
 # production: use a managed DB instead of the bundled Postgres —
