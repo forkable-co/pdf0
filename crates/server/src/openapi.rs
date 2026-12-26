@@ -8,7 +8,7 @@
 
 use utoipa::OpenApi;
 
-use crate::{auth, routes::commands, routes::convert, routes::documents, routes::pages};
+use crate::{auth, routes::capabilities, routes::commands, routes::convert, routes::documents, routes::pages};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -29,6 +29,7 @@ use crate::{auth, routes::commands, routes::convert, routes::documents, routes::
         auth::logout,
         auth::me,
         convert::convert,
+        capabilities::capabilities,
         documents::create,
         documents::import,
         documents::list,
@@ -51,6 +52,7 @@ use crate::{auth, routes::commands, routes::convert, routes::documents, routes::
         auth::SignupReq,
         auth::LoginReq,
         convert::ConvertResponse,
+        capabilities::Capabilities,
         documents::CreatedDocument,
         documents::DocumentSummary,
         documents::CompareReq,

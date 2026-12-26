@@ -1138,3 +1138,25 @@ body {
   gap: 8px;
   margin-top: 8px;
 }
+
+/* ── OCR panel ───────────────────────────────────────────────────────────── */
+.ocr {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ocr-intro {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted, #566879);
+}
+.ocr-error {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--accent, #c1272d);
+}
+.ocr-result {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--ink, #0f1f2e);
+}

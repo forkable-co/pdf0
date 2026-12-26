@@ -234,6 +234,18 @@ impl DocCtx {
             .and_then(|v| v.get("signed").and_then(Value::as_u64))
             .is_some_and(|n| n > 0)
     }
+
+    /// Whether the engine has a usable OCR engine (models loaded). Mirrors the
+    /// engine's own `ocr_status.available`, which is true only when the `ocrs`
+    /// models are found (via `PDFCRAFT_MODELS`) or Tesseract is installed. Used at
+    /// startup to decide the OCR capability — so OCR is offered only when it works.
+    pub fn ocr_available(&self) -> bool {
+        let Ok(mut g) = self.lock() else { return false };
+        call_json(&mut g.automation, "ocr_status", &json!({}))
+            .ok()
+            .and_then(|v| v.get("available").and_then(Value::as_bool))
+            .unwrap_or(false)
+    }
 }
 
 /// The honest result of running one engine tool (see [`DocCtx::run_tool`]).

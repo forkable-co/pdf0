@@ -213,6 +213,16 @@ export function pageImageUrl(id: string, page: number, dpi: number, version: num
   return `/v1/documents/${id}/pages/${page}?dpi=${dpi}&v=${version}`;
 }
 
+/** This deployment's optional-feature flags (see `/v1/capabilities`). */
+export type Capabilities = { ocr: boolean };
+
+/** Fetch the deployment's capabilities, so the UI offers only what works.
+ *  Falls back to all-off if the endpoint can't be reached. */
+export async function capabilities(): Promise<Capabilities> {
+  const { data } = await api.GET("/v1/capabilities");
+  return data ?? { ocr: false };
+}
+
 /** The download URL for a document in an export `format` (pdf, docx, txt, …). */
 export function downloadUrl(id: string, format?: string): string {
   return `/v1/documents/${id}/download${format ? `?format=${encodeURIComponent(format)}` : ""}`;

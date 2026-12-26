@@ -85,8 +85,23 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    // OCR is a feature flag: the engine reads its models from PDFCRAFT_MODELS, so
+    // that variable's presence turns OCR on. We only offer it when a model actually
+    // loads (so a misconfigured path leaves OCR off rather than failing per use).
+    let ocr_enabled = cfg.ocr_models.is_some()
+        && commands::DocCtx::new_blank().map(|c| c.ocr_available()).unwrap_or(false);
+    match (&cfg.ocr_models, ocr_enabled) {
+        (Some(d), true) => tracing::info!("OCR enabled: models at {d}"),
+        (Some(d), false) => {
+            tracing::warn!("OCR disabled: PDFCRAFT_MODELS={d} but no usable OCR engine loaded there")
+        }
+        (None, _) => tracing::info!(
+            "OCR disabled: set PDFCRAFT_MODELS to a folder of ocrs models to enable it"
+        ),
+    }
+
     let sessions = routes::session_layer(&pool, cfg.secure_cookies).await?;
-    let app = routes::router(pool, store, sessions, &cfg.web_dist, id0);
+    let app = routes::router(pool, store, sessions, &cfg.web_dist, id0, ocr_enabled);
 
     let listener = tokio::net::TcpListener::bind(&cfg.bind_addr)
         .await
