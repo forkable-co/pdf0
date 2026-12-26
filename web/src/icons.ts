@@ -60,6 +60,7 @@ export const ICONS: Record<string, string> = {
   check: wrap('<path d="M5 12l5 5L20 7"/>'),
   compare: wrap('<rect x="3" y="4" width="8" height="16" rx="1"/><rect x="13" y="4" width="8" height="16" rx="1"/><path d="M12 2v20"/>'),
   signature: wrap('<path d="M3 17c2.5 0 3-9 4.5-9S9 15 10.5 15 12 9 13.5 9 15 13 17 13c1.2 0 2-.6 3-1.5"/><path d="M3 21h18"/>'),
+  prepress: wrap('<path d="M4 4v4M4 4h4M20 4v4M20 4h-4M4 20v-4M4 20h4M20 20v-4M20 20h-4"/><circle cx="12" cy="12" r="3"/><path d="M12 8.5v7M8.5 12h7"/>'),
   doc: wrap('<path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/>'),
 };
 
