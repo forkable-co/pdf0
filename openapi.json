@@ -120,6 +120,27 @@
         }
       }
     },
+    "/v1/capabilities": {
+      "get": {
+        "tags": [
+          "capabilities"
+        ],
+        "summary": "`GET /v1/capabilities` — the deployment's optional-feature flags.",
+        "operationId": "capabilities",
+        "responses": {
+          "200": {
+            "description": "The deployment's optional features",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capabilities"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/commands": {
       "get": {
         "tags": [
@@ -910,6 +931,26 @@
           "user_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "Capabilities": {
+        "type": "object",
+        "description": "Optional server features. Extend as more become deployment-gated.",
+        "required": [
+          "ocr"
+        ],
+        "properties": {
+          "ocr": {
+            "type": "boolean",
+            "description": "OCR is available on this deployment. When false the UI offers no OCR."
+          },
+          "ocr_engine": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The OCR engine the server will use (`ocrs` or `tesseract`), or null when\nOCR is off. The UI names it on `ocr_recognize` (whose own default is `ocrs`)."
           }
         }
       },

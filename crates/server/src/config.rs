@@ -19,6 +19,12 @@ pub struct Config {
     /// own password login exactly as before; this is purely additive.
     pub id0: Option<Id0Config>,
 }
+// OCR engine selection is read from the engine at startup, not from config: the
+// image bundles tesseract (Apache-2.0), and an operator may add the in-process
+// `ocrs` engine by pointing the engine's own `PDFCRAFT_MODELS` at its models
+// (pdf0 ships none — they are CC-BY-SA, off our licence allow-list). pdf0 does not
+// read that variable itself; it detects whichever engine loaded (see main.rs,
+// DocCtx::ocr_engine) and reports it via /v1/capabilities.
 
 /// Settings for accepting identity-provider (Keycloak) tokens. Enabled by providing
 /// the provider's JWKS — either a URL to fetch at startup (`ID0_JWKS_URL`, e.g.

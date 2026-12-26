@@ -234,6 +234,27 @@ impl DocCtx {
             .and_then(|v| v.get("signed").and_then(Value::as_u64))
             .is_some_and(|n| n > 0)
     }
+
+    /// The OCR engine to use, or `None` when OCR is unavailable. Reads the engine's
+    /// `ocr_status` (no `doc` — it is a global tool) and returns the first *loaded*
+    /// engine, preferring the in-process `ocrs` (higher quality) over the bundled
+    /// `tesseract`. Used at startup to decide the OCR capability and tell the UI
+    /// which engine to name on `ocr_recognize` (whose own default is `ocrs`).
+    pub fn ocr_engine(&self) -> Option<String> {
+        let mut g = self.lock().ok()?;
+        let status = call_json(&mut g.automation, "ocr_status", &json!({})).ok()?;
+        let engines = status.get("engines").and_then(Value::as_array)?;
+        let usable: Vec<&str> = engines
+            .iter()
+            .filter(|e| e.get("available").and_then(Value::as_bool).unwrap_or(false))
+            .filter_map(|e| e.get("id").and_then(Value::as_str))
+            .collect();
+        if usable.contains(&"ocrs") {
+            Some("ocrs".into())
+        } else {
+            usable.first().map(|s| (*s).to_string())
+        }
+    }
 }
 
 /// The honest result of running one engine tool (see [`DocCtx::run_tool`]).

@@ -54,7 +54,7 @@ export type RibbonItem =
     }
   | { kind: "dialog"; label: string; icon: string; big?: boolean; dialog: DialogKind }
   | { kind: "mode"; label: string; icon: string; big?: boolean; mode: ToolMode }
-  | { kind: "action"; label: string; icon: string; big?: boolean; action: "import" | "info" | "share" | "find" | "tools" | "bookmarks" | "comments" | "forms" | "compare" | "signatures" | "prepress" }
+  | { kind: "action"; label: string; icon: string; big?: boolean; action: "import" | "info" | "share" | "find" | "tools" | "bookmarks" | "comments" | "forms" | "compare" | "signatures" | "prepress" | "ocr" }
   | {
       kind: "download";
       label: string;
@@ -155,6 +155,11 @@ export const RIBBON: RibbonTab[] = [
       {
         name: "Forms",
         items: [{ kind: "action", label: "Fill form", icon: "form", big: true, action: "forms" }],
+      },
+      {
+        // Shown only when the server reports OCR available (see Ribbon's ocrEnabled).
+        name: "Scan",
+        items: [{ kind: "action", label: "OCR", icon: "ocr", big: true, action: "ocr" }],
       },
     ],
   },

@@ -14,6 +14,7 @@ import {
   api,
   currentUser,
   downloadUrl,
+  capabilities,
   findText,
   inspect,
   pageImageUrl,
@@ -34,6 +35,7 @@ import { FormsPanel } from "./FormsPanel";
 import { ComparePanel } from "./ComparePanel";
 import { SignaturesPanel } from "./SignaturesPanel";
 import { PrepressPanel } from "./PrepressPanel";
+import { OcrPanel } from "./OcrPanel";
 import type { RibbonItem, ToolMode } from "./ribbonLayout";
 
 /** The products this deployment can reach, for the suite launcher. Standalone,
@@ -161,6 +163,12 @@ function SignIn({ onIn }: { onIn: (email: string) => void }) {
 function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void }) {
   const [docs, setDocs] = useState<DocumentSummary[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [ocrEnabled, setOcrEnabled] = useState(false);
+
+  // Deployment capabilities (OCR is off unless the operator provisioned models).
+  useEffect(() => {
+    capabilities().then((c) => setOcrEnabled(c.ocr)).catch(() => setOcrEnabled(false));
+  }, []);
 
   const refresh = useCallback(async () => {
     const { data } = await api.GET("/v1/documents");
@@ -192,6 +200,7 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
         <Editor
           key={openDoc.id}
           doc={openDoc}
+          ocrEnabled={ocrEnabled}
           onBack={() => setOpenId(null)}
           onChanged={refresh}
           onOpenDoc={async (id) => {
@@ -273,7 +282,7 @@ function Library({
 
 type Toast = { text: string; tone: "ok" | "warn" } | null;
 
-function Editor({ doc, onBack, onChanged, onOpenDoc }: { doc: DocumentSummary; onBack: () => void; onChanged: () => void; onOpenDoc: (id: string) => void }) {
+function Editor({ doc, ocrEnabled, onBack, onChanged, onOpenDoc }: { doc: DocumentSummary; ocrEnabled: boolean; onBack: () => void; onChanged: () => void; onOpenDoc: (id: string) => void }) {
   const [version, setVersion] = useState(doc.version);
   const [pageCount, setPageCount] = useState(doc.page_count);
   const [page, setPage] = useState(1);
@@ -282,7 +291,7 @@ function Editor({ doc, onBack, onChanged, onOpenDoc }: { doc: DocumentSummary; o
   const [tab, setTab] = useState("Home");
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools" | "bookmarks" | "comments" | "forms" | "compare" | "signatures" | "prepress">("none");
+  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools" | "bookmarks" | "comments" | "forms" | "compare" | "signatures" | "prepress" | "ocr">("none");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -423,6 +432,7 @@ function Editor({ doc, onBack, onChanged, onOpenDoc }: { doc: DocumentSummary; o
           else if (item.action === "compare") setPanel((p) => (p === "compare" ? "none" : "compare"));
           else if (item.action === "signatures") setPanel((p) => (p === "signatures" ? "none" : "signatures"));
           else if (item.action === "prepress") setPanel((p) => (p === "prepress" ? "none" : "prepress"));
+          else if (item.action === "ocr") setPanel((p) => (p === "ocr" ? "none" : "ocr"));
           break;
       }
     },
@@ -440,7 +450,7 @@ function Editor({ doc, onBack, onChanged, onOpenDoc }: { doc: DocumentSummary; o
         {busy && <Spinner size={16} />}
       </div>
 
-      <Ribbon tab={tab} onTab={setTab} mode={mode} busy={busy} hasDoc onRun={onRun} />
+      <Ribbon tab={tab} onTab={setTab} mode={mode} busy={busy} hasDoc ocrEnabled={ocrEnabled} onRun={onRun} />
 
       <div className="editor-body">
         <ThumbRail docId={doc.id} pageCount={pageCount} version={version} current={page} onSelect={setPage} onPageTool={(tool, p, params) => runCmds([{ tool, params: { ...params, pages: [p] } }], "Page updated.")} busy={busy} />
@@ -565,6 +575,18 @@ function Editor({ doc, onBack, onChanged, onOpenDoc }: { doc: DocumentSummary; o
             docId={doc.id}
             version={version}
             onJump={(p) => setPage(p)}
+            onClose={() => setPanel("none")}
+            onDidWrite={(v) => {
+              setVersion(v);
+              refreshPages();
+              onChanged();
+            }}
+          />
+        )}
+        {panel === "ocr" && (
+          <OcrPanel
+            docId={doc.id}
+            version={version}
             onClose={() => setPanel("none")}
             onDidWrite={(v) => {
               setVersion(v);

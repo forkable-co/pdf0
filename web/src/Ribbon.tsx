@@ -23,6 +23,9 @@ export type RibbonProps = {
   busy: boolean;
   /** Whether a document is open; with none, editing buttons are disabled. */
   hasDoc: boolean;
+  /** Whether OCR is available on this deployment; when false the OCR button is
+   *  hidden entirely (not shown-but-broken). Defaults to shown. */
+  ocrEnabled?: boolean;
   onRun: (item: RibbonItem, extra?: RunExtra) => void;
 };
 
@@ -35,8 +38,12 @@ function needsDoc(item: RibbonItem): boolean {
   return !(item.kind === "action" && item.action === "import");
 }
 
-export function Ribbon({ tab, onTab, mode, busy, hasDoc, onRun }: RibbonProps) {
+export function Ribbon({ tab, onTab, mode, busy, hasDoc, ocrEnabled = true, onRun }: RibbonProps) {
   const active = RIBBON.find((t) => t.name === tab) ?? RIBBON[0];
+  // Hide deployment-gated buttons (today: OCR) and any group left empty by that.
+  const groups = active.groups
+    .map((g) => ({ ...g, items: g.items.filter((it) => ocrEnabled || !(it.kind === "action" && it.action === "ocr")) }))
+    .filter((g) => g.items.length > 0);
 
   const button = (item: RibbonItem) => {
     const disabled = busy || (needsDoc(item) && !hasDoc);
@@ -92,7 +99,7 @@ export function Ribbon({ tab, onTab, mode, busy, hasDoc, onRun }: RibbonProps) {
         items={RIBBON.map((t) => ({ value: t.name, label: t.name }))}
       />
       <div className="ribbon-groups">
-        {active.groups.map((g) => (
+        {groups.map((g) => (
           <div className="ribbon-group" key={g.name}>
             <div className="ribbon-group-items">{g.items.map(button)}</div>
             <div className="ribbon-group-name">{g.name}</div>

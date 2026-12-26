@@ -26,8 +26,14 @@ RUN cargo build --release -p pdf0-server
 
 # --- Stage 3: runtime ------------------------------------------------------------
 FROM debian:bookworm-slim
+# tesseract-ocr (+ English data) is the bundled OCR engine: Apache-2.0, so it ships
+# in the image, and OCR works out of the box for a self-hoster — no model files to
+# provision (see /v1/capabilities, config.rs). Add more languages with the matching
+# tesseract-ocr-<lang> packages. A higher-quality in-process engine (ocrs) is opt-in
+# via PDFCRAFT_MODELS; pdf0 ships no ocrs models (they are CC-BY-SA, off our
+# licence allow-list).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
+ && apt-get install -y --no-install-recommends ca-certificates tesseract-ocr tesseract-ocr-eng \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 pdf0
 COPY --from=build /src/target/release/pdf0-server /usr/local/bin/pdf0-server

@@ -75,6 +75,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /v1/capabilities` — the deployment's optional-feature flags. */
+        get: operations["capabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/commands": {
         parameters: {
             query?: never;
@@ -372,6 +389,16 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
+        /** @description Optional server features. Extend as more become deployment-gated. */
+        Capabilities: {
+            /** @description OCR is available on this deployment. When false the UI offers no OCR. */
+            ocr: boolean;
+            /**
+             * @description The OCR engine the server will use (`ocrs` or `tesseract`), or null when
+             *     OCR is off. The UI names it on `ocr_recognize` (whose own default is `ocrs`).
+             */
+            ocr_engine?: string | null;
+        };
         /**
          * @description OpenAPI mirror of `zero_command::CommandMeta` (an external type that cannot
          *     derive `ToSchema` here), so the catalogue's shape is in the published contract.
@@ -657,6 +684,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    capabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment's optional features */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Capabilities"];
+                };
             };
         };
     };

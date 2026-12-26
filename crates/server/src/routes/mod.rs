@@ -5,6 +5,7 @@
 //! the active tenant comes from the caller's session, and every DB access goes
 //! through `zero_tenant::begin_tenant` so row-level security scopes it.
 
+pub(crate) mod capabilities;
 pub(crate) mod commands;
 pub(crate) mod convert;
 pub(crate) mod documents;
@@ -51,6 +52,10 @@ pub struct AppState {
     /// When set, pdf0 also accepts id0-issued bearer tokens (validated against the
     /// provider's JWKS). `None` → password login only.
     pub id0: Option<std::sync::Arc<crate::id0::Verifier>>,
+    /// The OCR engine this deployment will use (`ocrs` or `tesseract`), or `None`
+    /// when OCR is unavailable. Reported by `/v1/capabilities` so the UI offers OCR
+    /// only when it works and names the right engine on `ocr_recognize`.
+    pub ocr_engine: Option<String>,
 }
 
 /// Build the session-manager layer over a Postgres-backed store.
@@ -86,6 +91,7 @@ pub fn router(
     sessions: SessionManagerLayer<PostgresStore>,
     web_dist: &str,
     id0: Option<std::sync::Arc<crate::id0::Verifier>>,
+    ocr_engine: Option<String>,
 ) -> Router {
     let state = AppState {
         store,
@@ -94,6 +100,7 @@ pub fn router(
         render_pool: crate::render_pool::RenderPool::new(crate::render_pool::default_concurrency()),
         authz: crate::authz::AuthzCache::new(AUTHZ_CACHE_TTL),
         id0,
+        ocr_engine,
     };
 
     // The built SPA under /app: real files in /app/assets/* are served from disk;
@@ -129,6 +136,7 @@ pub fn router(
         .route("/enter", get(crate::id0::enter))
         .route("/v1/convert", post(convert::convert))
         .route("/v1/openapi.json", get(crate::openapi::openapi_json))
+        .route("/v1/capabilities", get(capabilities::capabilities))
         .route("/v1/documents", post(documents::create).get(documents::list))
         .route("/v1/documents/import", post(documents::import))
         .route("/v1/documents/{id}", get(documents::get_one))
