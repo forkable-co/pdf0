@@ -343,6 +343,7 @@ pub fn registry() -> Registry<DocCtx> {
     let mut r = Registry::new();
     r.register(std::sync::Arc::new(EngineCommands));
     r.register(std::sync::Arc::new(EngineCatalogue));
+    r.register(std::sync::Arc::new(EngineRead));
     r.register(std::sync::Arc::new(EngineExecute));
     r.register(std::sync::Arc::new(DocumentInspect));
     r.register(std::sync::Arc::new(DocumentText));
@@ -445,6 +446,52 @@ impl Command<DocCtx> for EngineExecute {
         if is_fenced(&command) {
             return Err(CommandError::BadParams(format!(
                 "`{command}` is managed by the server (session/file tool) and not available here"
+            )));
+        }
+        let inner = params.get("params").cloned().filter(|v| !v.is_null()).unwrap_or_else(|| json!({}));
+        if has_path_arg(&inner) {
+            return Err(CommandError::BadParams(
+                "filesystem arguments (path/paths/files/…) are not allowed here".into(),
+            ));
+        }
+        let outcome = ctx.run_tool(&command, inner)?;
+        Ok(outcome.to_json(&command))
+    }
+}
+
+/// `engine.read` — run a **read-only** engine tool by name (an inspection: list
+/// comments, enumerate form fields, extract text, check accessibility, …). Unlike
+/// `engine.execute` this is a non-writing command, so it needs only `view`, never
+/// re-serialises the document, and never bumps the version — reading a document
+/// must not create a new version of it. A tool that is not marked read-only, or is
+/// fenced, is refused, so this can never be a back door around the `edit` gate.
+struct EngineRead;
+
+#[async_trait]
+impl Command<DocCtx> for EngineRead {
+    fn meta(&self) -> CommandMeta {
+        cmd_meta(
+            "engine.read",
+            "Run a read-only PdfCraft engine tool (an inspection) against the document.",
+            "{ command: string, params?: object }",
+            false,
+        )
+    }
+
+    async fn run(&self, ctx: &DocCtx, params: Value) -> Result<Value, CommandError> {
+        let command = params
+            .get("command")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CommandError::BadParams("`command` (string) is required".into()))?
+            .to_string();
+        if is_fenced(&command) {
+            return Err(CommandError::BadParams(format!(
+                "`{command}` is managed by the server (session/file tool) and not available here"
+            )));
+        }
+        if !is_read_only(&command) {
+            return Err(CommandError::BadParams(format!(
+                "`{command}` writes; run it through engine.execute (which requires edit)"
             )));
         }
         let inner = params.get("params").cloned().filter(|v| !v.is_null()).unwrap_or_else(|| json!({}));
@@ -581,6 +628,30 @@ mod tests {
         // A file-only tool is flagged needs_file so the UI can defer it honestly.
         let add_img = tools.iter().find(|t| t["name"] == "page_add_image").expect("page_add_image present");
         assert_eq!(add_img["needs_file"], json!(true), "a required-path tool is flagged needs_file");
+    }
+
+    #[tokio::test]
+    async fn engine_read_runs_reads_without_edit_and_refuses_writes() {
+        let ctx = DocCtx::open(MINIMAL_PDF).expect("open minimal pdf");
+        let reg = registry();
+        // A read-only tool runs with no edit scope (view is enough) and is non-writing.
+        let out = reg
+            .dispatch(&ctx, "engine.read", json!({ "command": "text_extract" }), false)
+            .await
+            .expect("engine.read runs a read tool without edit");
+        assert_eq!(out["ok"], json!(true), "the read ran: {out}");
+        // A writing tool is refused through engine.read (no back door around edit).
+        let err = reg
+            .dispatch(&ctx, "engine.read", json!({ "command": "page_rotate", "params": { "degrees": 90 } }), false)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CommandError::BadParams(_)), "a write tool is refused via engine.read");
+        // A fenced tool is refused too.
+        let fenced = reg
+            .dispatch(&ctx, "engine.read", json!({ "command": "doc_save" }), false)
+            .await
+            .unwrap_err();
+        assert!(matches!(fenced, CommandError::BadParams(_)), "a fenced tool is refused via engine.read");
     }
 
     #[tokio::test]
