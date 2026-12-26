@@ -1,107 +1,217 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, currentUser, type DocumentSummary } from "./api";
+import {
+  Button,
+  Field,
+  IconButton,
+  Select,
+  Spinner,
+  SuiteHeader,
+  Tabs,
+  TextField,
+  type SuiteApp,
+} from "@forkable-co/ui";
+import {
+  api,
+  currentUser,
+  downloadUrl,
+  findText,
+  inspect,
+  pageImageUrl,
+  pageInfo,
+  runTool,
+  CommandFailed,
+  type DocumentSummary,
+  type FindMatch,
+  type Overview,
+} from "./api";
+import { Icon } from "./Icon";
+import { Ribbon, type RunExtra } from "./Ribbon";
+import { EditDialog, type Cmd, type DialogSpec } from "./dialogs";
+import type { RibbonItem, ToolMode } from "./ribbonLayout";
 
-/// The pdf0 viewer: sign in, upload/import PDFs, list them, and view a document's
-/// pages (rendered server-side to PNG) with download links. A minimal v0 surface
-/// over the API — the full editing UI is a later slice.
-export default function App() {
-  const [authed, setAuthed] = useState<boolean | null>(null);
+/** The products this deployment can reach, for the suite launcher. Standalone,
+ *  pdf0 is the only entitled app; an umbrella/suite deploy populates the siblings
+ *  from id0 entitlements (a follow-up — see the platform identity docs). */
+const APPS: SuiteApp[] = [{ key: "pdf0", name: "pdf0", href: "/app/" }];
 
-  useEffect(() => {
-    currentUser().then((u) => setAuthed(u !== null));
-  }, []);
+const RENDER_DPI = 150;
+const THUMB_DPI = 36;
 
-  if (authed === null) return <main className="wrap">Loading…</main>;
-  return authed ? <Workspace onSignOut={() => setAuthed(false)} /> : <SignIn onIn={() => setAuthed(true)} />;
+function Wordmark() {
+  return <span className="brandmark">pdf0</span>;
 }
 
-function SignIn({ onIn }: { onIn: () => void }) {
-  const [mode, setMode] = useState<"login" | "signup">("login");
+export default function App() {
+  const [principal, setPrincipal] = useState<{ ok: boolean } | null>(null);
+  const [email, setEmail] = useState<string>("");
+
+  useEffect(() => {
+    currentUser().then((u) => setPrincipal({ ok: u !== null }));
+  }, []);
+
+  if (principal === null)
+    return (
+      <div className="splash">
+        <Spinner size={22} /> <span>Loading…</span>
+      </div>
+    );
+  return principal.ok ? (
+    <Workspace email={email} onSignOut={() => setPrincipal({ ok: false })} />
+  ) : (
+    <SignIn
+      onIn={(e) => {
+        setEmail(e);
+        setPrincipal({ ok: true });
+      }}
+    />
+  );
+}
+
+function SignIn({ onIn }: { onIn: (email: string) => void }) {
+  const [mode, setMode] = useState("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [org, setOrg] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (mode === "login") {
-      const { error } = await api.POST("/v1/auth/login", { body: { email, password } });
-      if (error) return setError("Sign-in failed.");
-    } else {
-      const { error } = await api.POST("/v1/auth/signup", {
-        body: { email, password, display_name: name || email, org_name: org || "My org" },
-      });
-      if (error) return setError("Sign-up failed.");
-    }
-    onIn();
-  }
-
-  return (
-    <main className="wrap narrow">
-      <h1>pdf0</h1>
-      <p className="muted">Self-hostable, multi-tenant PDF service.</p>
-      <form onSubmit={submit} className="card">
-        <div className="tabs">
-          <button type="button" className={mode === "login" ? "on" : ""} onClick={() => setMode("login")}>Sign in</button>
-          <button type="button" className={mode === "signup" ? "on" : ""} onClick={() => setMode("signup")}>Create org</button>
-        </div>
-        {mode === "signup" && (
-          <>
-            <label>Your name<input value={name} onChange={(e) => setName(e.target.value)} /></label>
-            <label>Organisation<input value={org} onChange={(e) => setOrg(e.target.value)} /></label>
-          </>
-        )}
-        <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
-        <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} /></label>
-        {error && <p className="error" role="alert">{error}</p>}
-        <button type="submit" className="primary">{mode === "login" ? "Sign in" : "Create organisation"}</button>
-      </form>
-    </main>
-  );
-}
-
-function Workspace({ onSignOut }: { onSignOut: () => void }) {
-  const [docs, setDocs] = useState<DocumentSummary[]>([]);
-  const [open, setOpen] = useState<DocumentSummary | null>(null);
-  const [busy, setBusy] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
-
-  const refresh = useCallback(async () => {
-    const { data } = await api.GET("/v1/documents");
-    setDocs(data ?? []);
-  }, []);
-  useEffect(() => { refresh(); }, [refresh]);
-
-  async function upload(file: File) {
     setBusy(true);
     try {
-      await api.POST("/v1/documents/import", {
-        // openapi-fetch passes the raw body through for octet-stream bodies.
-        body: (await file.arrayBuffer()) as unknown as never,
-        headers: { "content-type": "application/pdf", "x-filename": file.name },
-      });
-      await refresh();
+      if (mode === "login") {
+        const { error } = await api.POST("/v1/auth/login", { body: { email, password } });
+        if (error) return setError("Sign-in failed — check your email and password.");
+      } else {
+        const { error } = await api.POST("/v1/auth/signup", {
+          body: { email, password, display_name: name || email, org_name: org || "My org" },
+        });
+        if (error) return setError("Sign-up failed — that email may already be in use.");
+      }
+      onIn(email);
     } finally {
       setBusy(false);
     }
   }
+
+  return (
+    <main className="signin">
+      <div className="signin-card">
+        <div className="signin-head">
+          <Wordmark />
+          <p>Self-hostable, multi-tenant PDF editing.</p>
+        </div>
+        <Tabs
+          variant="segmented"
+          label="Sign in or create an organisation"
+          value={mode}
+          onValueChange={setMode}
+          items={[
+            { value: "login", label: "Sign in" },
+            { value: "signup", label: "Create org" },
+          ]}
+        />
+        <form onSubmit={submit} className="signin-form">
+          {mode === "signup" && (
+            <>
+              <Field label="Your name">{(p) => <TextField {...p} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
+              <Field label="Organisation">{(p) => <TextField {...p} value={org} onChange={(e) => setOrg(e.target.value)} />}</Field>
+            </>
+          )}
+          <Field label="Email">
+            {(p) => <TextField {...p} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}
+          </Field>
+          <Field label="Password">
+            {(p) => (
+              <TextField {...p} type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} />
+            )}
+          </Field>
+          {error && (
+            <p className="signin-error" role="alert">
+              {error}
+            </p>
+          )}
+          <Button type="submit" variant="primary" loading={busy}>
+            {mode === "login" ? "Sign in" : "Create organisation"}
+          </Button>
+        </form>
+      </div>
+    </main>
+  );
+}
+
+function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void }) {
+  const [docs, setDocs] = useState<DocumentSummary[]>([]);
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    const { data } = await api.GET("/v1/documents");
+    setDocs(data ?? []);
+    return data ?? [];
+  }, []);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
 
   async function signOut() {
     await api.POST("/v1/auth/logout");
     onSignOut();
   }
 
-  if (open) return <Viewer doc={open} onBack={() => setOpen(null)} />;
+  const openDoc = docs.find((d) => d.id === openId) ?? null;
 
   return (
-    <main className="wrap">
-      <header className="bar">
-        <h1>pdf0</h1>
-        <button onClick={signOut} className="ghost">Sign out</button>
-      </header>
-      <div className="card">
+    <div className="app">
+      <SuiteHeader
+        product="pdf0"
+        brand={<Wordmark />}
+        apps={APPS}
+        current="pdf0"
+        user={{ name: email || "Account", email: email || undefined }}
+        onSignOut={signOut}
+      />
+      {openDoc ? (
+        <Editor key={openDoc.id} doc={openDoc} onBack={() => setOpenId(null)} onChanged={refresh} />
+      ) : (
+        <Library docs={docs} onOpen={setOpenId} onRefresh={refresh} />
+      )}
+    </div>
+  );
+}
+
+function Library({
+  docs,
+  onOpen,
+  onRefresh,
+}: {
+  docs: DocumentSummary[];
+  onOpen: (id: string) => void;
+  onRefresh: () => Promise<DocumentSummary[]>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  async function upload(file: File) {
+    setBusy(true);
+    try {
+      const created = await api.POST("/v1/documents/import", {
+        body: (await file.arrayBuffer()) as unknown as never,
+        headers: { "content-type": "application/pdf", "x-filename": file.name },
+      });
+      const docs = await onRefresh();
+      const id = (created.data as { id?: string } | undefined)?.id;
+      if (id && docs.some((d) => d.id === id)) onOpen(id);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="library">
+      <div className="library-head">
+        <h1>Your documents</h1>
         <input
           ref={fileRef}
           type="file"
@@ -109,23 +219,25 @@ function Workspace({ onSignOut }: { onSignOut: () => void }) {
           hidden
           onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
         />
-        <button className="primary" disabled={busy} onClick={() => fileRef.current?.click()}>
-          {busy ? "Uploading…" : "Import a PDF"}
-        </button>
+        <Button variant="primary" loading={busy} onClick={() => fileRef.current?.click()}>
+          <Icon name="upload" /> Import a PDF
+        </Button>
       </div>
       {docs.length === 0 ? (
-        <p className="muted">No documents yet — import a PDF to begin.</p>
+        <p className="empty">No documents yet — import a PDF to begin.</p>
       ) : (
-        <ul className="docs">
+        <ul className="doclist">
           {docs.map((d) => (
             <li key={d.id}>
-              <button className="docrow" onClick={() => setOpen(d)}>
-                <span className="title">{d.title}</span>
-                <span className="meta">{d.page_count} page{d.page_count === 1 ? "" : "s"} · {(d.byte_len / 1024).toFixed(0)} KB</span>
+              <button className="doclist-open" onClick={() => onOpen(d.id)}>
+                <Icon name="doc" className="doclist-ic" />
+                <span className="doclist-main">
+                  <span className="doclist-title">{d.title}</span>
+                  <span className="doclist-meta">
+                    {d.page_count} page{d.page_count === 1 ? "" : "s"} · {(d.byte_len / 1024).toFixed(0)} KB
+                  </span>
+                </span>
               </button>
-              <a className="ghost" href={`/v1/documents/${d.id}/download`}>PDF</a>
-              <a className="ghost" href={`/v1/documents/${d.id}/download?format=docx`}>Word</a>
-              <a className="ghost" href={`/v1/documents/${d.id}/download?format=txt`}>Text</a>
             </li>
           ))}
         </ul>
@@ -134,36 +246,514 @@ function Workspace({ onSignOut }: { onSignOut: () => void }) {
   );
 }
 
-function Viewer({ doc, onBack }: { doc: DocumentSummary; onBack: () => void }) {
-  const [info, setInfo] = useState<{ count: number; version: number } | null>(null);
-  useEffect(() => {
-    api.GET("/v1/documents/{id}/pages", { params: { path: { id: doc.id } } }).then(({ data }) =>
-      setInfo(data ? { count: data.count, version: data.version } : null),
-    );
+type Toast = { text: string; tone: "ok" | "warn" } | null;
+
+function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () => void; onChanged: () => void }) {
+  const [version, setVersion] = useState(doc.version);
+  const [pageCount, setPageCount] = useState(doc.page_count);
+  const [page, setPage] = useState(1);
+  const [zoom, setZoom] = useState(1);
+  const [mode, setMode] = useState<ToolMode>("select");
+  const [tab, setTab] = useState("Home");
+  const [busy, setBusy] = useState(false);
+  const [dialog, setDialog] = useState<DialogSpec | null>(null);
+  const [panel, setPanel] = useState<"none" | "info" | "find" | "share">("none");
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [toast, setToast] = useState<Toast>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const refreshPages = useCallback(async () => {
+    const info = await pageInfo(doc.id);
+    if (info) {
+      setPageCount(info.count);
+      setVersion(info.version);
+      setPage((p) => Math.min(Math.max(1, p), info.count));
+    }
   }, [doc.id]);
 
+  const loadOverview = useCallback(async () => {
+    setOverview(await inspect(doc.id));
+  }, [doc.id]);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
+
+  const flash = (text: string, tone: "ok" | "warn" = "ok") => {
+    setToast({ text, tone });
+    window.setTimeout(() => setToast(null), 3200);
+  };
+
+  /** Run a sequence of engine tools, threading the version so each write builds
+   *  on the last. Surfaces the engine's own message on an honest refusal. */
+  const runCmds = useCallback(
+    async (cmds: Cmd[], note?: string) => {
+      if (cmds.length === 0) {
+        flash("Nothing to change.");
+        return;
+      }
+      setBusy(true);
+      let v = version;
+      let changedAny = false;
+      let failure: string | null = null;
+      try {
+        for (const c of cmds) {
+          const out = await runTool(doc.id, c.tool, c.params, v);
+          if (!out.ok) {
+            failure = out.message ?? "The engine refused that command.";
+            break;
+          }
+          v = out.version;
+          changedAny = changedAny || out.changed;
+        }
+      } catch (e) {
+        failure = e instanceof CommandFailed ? e.message : "The command could not be run.";
+      }
+      setVersion(v);
+      if (changedAny) {
+        await refreshPages();
+        await loadOverview();
+        onChanged();
+      }
+      setBusy(false);
+      if (failure) flash(failure, "warn");
+      else if (changedAny) flash(note ?? "Done.");
+      else flash("No change was made.");
+    },
+    [doc.id, version, refreshPages, loadOverview, onChanged],
+  );
+
+  /** Build an engine tool's params from a ribbon item (page scope + move delta)
+   *  and run it. */
+  const runItem = useCallback(
+    (item: Extract<RibbonItem, { kind: "tool" | "choices" }>, extra?: RunExtra) => {
+      const params: Record<string, unknown> = { ...(item.kind === "tool" ? item.params : {}), ...(extra?.params ?? {}) };
+      if (item.scope === "selected") params.pages = [page];
+      if (item.kind === "tool" && item.delta) {
+        const to = Math.min(Math.max(1, page + item.delta), pageCount);
+        if (to === page) {
+          flash("Already at the end.");
+          return;
+        }
+        params.pages = [page];
+        params.to = to;
+      }
+      const note =
+        item.kind === "tool" && item.destructive ? `${item.label} — done.` : `${item.label.replace(/…$/, "")} applied.`;
+      runCmds([{ tool: item.tool, params }], note);
+    },
+    [page, pageCount, runCmds],
+  );
+
+  const triggerDownload = (format?: string) => {
+    const a = document.createElement("a");
+    a.href = downloadUrl(doc.id, format);
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  async function importOver(file: File) {
+    // Import creates a NEW document; the editor stays on the current one and the
+    // library refreshes so the new one is listed.
+    setBusy(true);
+    try {
+      await api.POST("/v1/documents/import", {
+        body: (await file.arrayBuffer()) as unknown as never,
+        headers: { "content-type": "application/pdf", "x-filename": file.name },
+      });
+      onChanged();
+      flash("Imported — find it in your documents.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const onRun = useCallback(
+    (item: RibbonItem, extra?: RunExtra) => {
+      switch (item.kind) {
+        case "tool":
+        case "choices":
+          runItem(item, extra);
+          break;
+        case "dialog":
+          setDialog({ kind: item.dialog });
+          break;
+        case "mode":
+          setMode((m) => (m === item.mode ? "select" : item.mode));
+          break;
+        case "download":
+          triggerDownload(extra?.format);
+          break;
+        case "action":
+          if (item.action === "import") fileRef.current?.click();
+          else if (item.action === "info") setPanel((p) => (p === "info" ? "none" : "info"));
+          else if (item.action === "find") setPanel((p) => (p === "find" ? "none" : "find"));
+          else if (item.action === "share") setPanel((p) => (p === "share" ? "none" : "share"));
+          break;
+      }
+    },
+    [runItem],
+  );
+
   return (
-    <main className="wrap">
-      <header className="bar">
-        <button onClick={onBack} className="ghost">← Back</button>
-        <h1 className="title">{doc.title}</h1>
-        <a className="ghost" href={`/v1/documents/${doc.id}/download`}>Download</a>
-      </header>
-      {!info ? (
-        <p className="muted">Rendering…</p>
-      ) : (
-        <div className="pages">
-          {Array.from({ length: info.count }, (_, i) => i + 1).map((page) => (
-            <img
-              key={page}
-              className="page"
-              loading="lazy"
-              alt={`Page ${page}`}
-              src={`/v1/documents/${doc.id}/pages/${page}?dpi=150&v=${info.version}`}
+    <div className="editor">
+      <input ref={fileRef} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => e.target.files?.[0] && importOver(e.target.files[0])} />
+      <div className="editor-topbar">
+        <IconButton icon={<Icon name="pagePrev" />} label="Back to documents" onClick={onBack} />
+        <span className="editor-title" title={doc.title}>
+          {doc.title}
+        </span>
+        {busy && <Spinner size={16} />}
+      </div>
+
+      <Ribbon tab={tab} onTab={setTab} mode={mode} busy={busy} hasDoc onRun={onRun} />
+
+      <div className="editor-body">
+        <ThumbRail docId={doc.id} pageCount={pageCount} version={version} current={page} onSelect={setPage} onPageTool={(tool, p, params) => runCmds([{ tool, params: { ...params, pages: [p] } }], "Page updated.")} busy={busy} />
+
+        <section className="stage">
+          <PageCanvas
+            docId={doc.id}
+            page={page}
+            version={version}
+            zoom={zoom}
+            mode={mode}
+            onRedact={(rect) => runCmds([{ tool: "redact_mark", params: { page, rect } }], "Redaction marked — use Review ▸ Apply to burn it in.")}
+            onTextPoint={(pt) => setDialog({ kind: "addText", point: { page, x: pt.x, y: pt.y } })}
+          />
+          <div className="stage-toolbar">
+            <div className="pager">
+              <IconButton size="sm" icon={<Icon name="pageFirst" />} label="First page" disabled={page <= 1} onClick={() => setPage(1)} />
+              <IconButton size="sm" icon={<Icon name="pagePrev" />} label="Previous page" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} />
+              <span className="pager-count">
+                {page} / {pageCount}
+              </span>
+              <IconButton size="sm" icon={<Icon name="pageNext" />} label="Next page" disabled={page >= pageCount} onClick={() => setPage((p) => p + 1)} />
+              <IconButton size="sm" icon={<Icon name="pageLast" />} label="Last page" disabled={page >= pageCount} onClick={() => setPage(pageCount)} />
+            </div>
+            <Tabs
+              variant="segmented"
+              label="Tool"
+              value={mode}
+              onValueChange={(m) => setMode(m as ToolMode)}
+              items={[
+                { value: "select", label: "Select" },
+                { value: "redact", label: "Redact" },
+                { value: "text", label: "Add text" },
+              ]}
             />
-          ))}
+            <div className="zoomer">
+              <IconButton size="sm" icon={<Icon name="zoomOut" />} label="Zoom out" disabled={zoom <= 0.3} onClick={() => setZoom((z) => Math.max(0.3, +(z - 0.15).toFixed(2)))} />
+              <button className="zoom-reset" onClick={() => setZoom(1)}>
+                {Math.round(zoom * 100)}%
+              </button>
+              <IconButton size="sm" icon={<Icon name="zoomIn" />} label="Zoom in" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, +(z + 0.15).toFixed(2)))} />
+            </div>
+          </div>
+        </section>
+
+        {panel === "info" && <InfoPanel overview={overview} doc={doc} onClose={() => setPanel("none")} />}
+        {panel === "find" && <FindPanel docId={doc.id} onJump={(p) => setPage(p)} onClose={() => setPanel("none")} />}
+        {panel === "share" && <SharePanel docId={doc.id} onClose={() => setPanel("none")} onFlash={flash} />}
+      </div>
+
+      {dialog && (
+        <EditDialog
+          spec={dialog}
+          pageCount={pageCount}
+          currentPage={page}
+          overview={overview}
+          onClose={() => setDialog(null)}
+          onSubmit={(cmds) => {
+            setDialog(null);
+            runCmds(cmds);
+          }}
+        />
+      )}
+
+      {toast && (
+        <div className={`toast toast--${toast.tone}`} role="status">
+          {toast.text}
         </div>
       )}
-    </main>
+    </div>
   );
 }
+
+function ThumbRail({
+  docId,
+  pageCount,
+  version,
+  current,
+  onSelect,
+  onPageTool,
+  busy,
+}: {
+  docId: string;
+  pageCount: number;
+  version: number;
+  current: number;
+  onSelect: (page: number) => void;
+  onPageTool: (tool: string, page: number, params?: Record<string, unknown>) => void;
+  busy: boolean;
+}) {
+  return (
+    <aside className="rail" aria-label="Pages">
+      {Array.from({ length: pageCount }, (_, i) => i + 1).map((p) => (
+        <div key={p} className={`thumb${p === current ? " is-current" : ""}`}>
+          <button className="thumb-btn" onClick={() => onSelect(p)} aria-current={p === current ? "page" : undefined}>
+            <img loading="lazy" alt={`Page ${p}`} src={pageImageUrl(docId, p, THUMB_DPI, version)} />
+          </button>
+          <span className="thumb-n">{p}</span>
+          <div className="thumb-actions">
+            <IconButton size="sm" icon={<Icon name="rotateCw" />} label={`Rotate page ${p}`} disabled={busy} onClick={() => onPageTool("page_rotate", p, { degrees: 90 })} />
+            <IconButton size="sm" icon={<Icon name="duplicate" />} label={`Duplicate page ${p}`} disabled={busy} onClick={() => onPageTool("page_duplicate", p)} />
+            <IconButton size="sm" icon={<Icon name="trash" />} label={`Delete page ${p}`} disabled={busy || pageCount <= 1} onClick={() => onPageTool("page_delete", p)} />
+          </div>
+        </div>
+      ))}
+    </aside>
+  );
+}
+
+function PageCanvas({
+  docId,
+  page,
+  version,
+  zoom,
+  mode,
+  onRedact,
+  onTextPoint,
+}: {
+  docId: string;
+  page: number;
+  version: number;
+  zoom: number;
+  mode: ToolMode;
+  onRedact: (rect: [number, number, number, number]) => void;
+  onTextPoint: (pt: { x: number; y: number }) => void;
+}) {
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
+  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+
+  // CSS width at 96dpi-equivalent, scaled by zoom; null until the image loads.
+  const baseW = nat ? (nat.w * 96) / RENDER_DPI : null;
+  const width = baseW != null ? baseW * zoom : undefined;
+
+  const toPoints = (clientX: number, clientY: number) => {
+    const img = imgRef.current;
+    if (!img || !nat) return null;
+    const r = img.getBoundingClientRect();
+    const Pw = (nat.w * 72) / RENDER_DPI;
+    const Ph = (nat.h * 72) / RENDER_DPI;
+    const x = ((clientX - r.left) / r.width) * Pw;
+    const y = ((clientY - r.top) / r.height) * Ph;
+    return { x: Math.max(0, Math.min(Pw, x)), y: Math.max(0, Math.min(Ph, y)) };
+  };
+
+  const cssPoint = (clientX: number, clientY: number) => {
+    const img = imgRef.current;
+    if (!img) return { x: 0, y: 0 };
+    const r = img.getBoundingClientRect();
+    return { x: clientX - r.left, y: clientY - r.top };
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (mode === "text") {
+      const pt = toPoints(e.clientX, e.clientY);
+      if (pt) onTextPoint(pt);
+      return;
+    }
+    if (mode === "redact") {
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      const c = cssPoint(e.clientX, e.clientY);
+      setDrag({ x0: c.x, y0: c.y, x1: c.x, y1: c.y });
+    }
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (mode === "redact" && drag) {
+      const c = cssPoint(e.clientX, e.clientY);
+      setDrag({ ...drag, x1: c.x, y1: c.y });
+    }
+  };
+  const onPointerUp = () => {
+    if (mode === "redact" && drag) {
+      const img = imgRef.current;
+      if (img && nat && Math.abs(drag.x1 - drag.x0) > 3 && Math.abs(drag.y1 - drag.y0) > 3) {
+        const r = img.getBoundingClientRect();
+        const Pw = (nat.w * 72) / RENDER_DPI;
+        const Ph = (nat.h * 72) / RENDER_DPI;
+        const toX = (css: number) => (css / r.width) * Pw;
+        const toY = (css: number) => (css / r.height) * Ph;
+        const x0 = toX(Math.min(drag.x0, drag.x1));
+        const x1 = toX(Math.max(drag.x0, drag.x1));
+        const y0 = toY(Math.min(drag.y0, drag.y1));
+        const y1 = toY(Math.max(drag.y0, drag.y1));
+        onRedact([Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1)]);
+      }
+      setDrag(null);
+    }
+  };
+
+  return (
+    <div className={`canvas-scroll mode-${mode}`}>
+      <div className="page-stage" style={{ width }}>
+        <img
+          ref={imgRef}
+          className="page-img"
+          key={`${page}-${version}`}
+          alt={`Page ${page}`}
+          src={pageImageUrl(docId, page, RENDER_DPI, version)}
+          onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          draggable={false}
+        />
+        {mode === "redact" && drag && (
+          <div
+            className="redact-rect"
+            style={{
+              left: Math.min(drag.x0, drag.x1),
+              top: Math.min(drag.y0, drag.y1),
+              width: Math.abs(drag.x1 - drag.x0),
+              height: Math.abs(drag.y1 - drag.y0),
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function InfoPanel({ overview, doc, onClose }: { overview: Overview | null; doc: DocumentSummary; onClose: () => void }) {
+  const rows: [string, string][] = [
+    ["Title", (overview?.title as string) || doc.title],
+    ["Author", (overview?.author as string) || "—"],
+    ["Subject", (overview?.subject as string) || "—"],
+    ["Keywords", (overview?.keywords as string) || "—"],
+    ["Pages", String(overview?.pages ?? doc.page_count)],
+    ["Size", `${(doc.byte_len / 1024).toFixed(0)} KB`],
+    ["Format", doc.format.toUpperCase()],
+  ];
+  return (
+    <aside className="side" aria-label="Document information">
+      <div className="side-head">
+        <h2>Document info</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+      </div>
+      <dl className="info-grid">
+        {rows.map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </aside>
+  );
+}
+
+function FindPanel({ docId, onJump, onClose }: { docId: string; onJump: (page: number) => void; onClose: () => void }) {
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState<FindMatch[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function search(e: React.FormEvent) {
+    e.preventDefault();
+    if (!q.trim()) return;
+    setBusy(true);
+    try {
+      setResults(await findText(docId, q.trim()));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <aside className="side" aria-label="Find text">
+      <div className="side-head">
+        <h2>Find</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+      </div>
+      <form onSubmit={search} className="find-form">
+        <Field label="Search the document">{(p) => <TextField {...p} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Phrase to find" />}</Field>
+        <Button type="submit" variant="primary" loading={busy}>
+          <Icon name="find" /> Search
+        </Button>
+      </form>
+      {results && (
+        <div className="find-results">
+          {results.length === 0 ? (
+            <p className="empty">No matches.</p>
+          ) : (
+            <ul>
+              {results.map((m, i) => (
+                <li key={i}>
+                  <button onClick={() => onJump(m.page)}>
+                    <span className="find-page">p.{m.page}</span>
+                    <span className="find-snip">{m.text}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function SharePanel({ docId, onClose, onFlash }: { docId: string; onClose: () => void; onFlash: (t: string, tone?: "ok" | "warn") => void }) {
+  const [userId, setUserId] = useState("");
+  const [relation, setRelation] = useState("view");
+  const [busy, setBusy] = useState(false);
+  async function grant(e: React.FormEvent) {
+    e.preventDefault();
+    if (!userId.trim()) return;
+    setBusy(true);
+    try {
+      const { error } = await api.POST("/v1/documents/{id}/grants", {
+        params: { path: { id: docId } },
+        body: { user_id: userId.trim(), relation },
+      });
+      if (error) onFlash("Could not share — check the user id.", "warn");
+      else {
+        onFlash("Shared.");
+        setUserId("");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <aside className="side" aria-label="Share document">
+      <div className="side-head">
+        <h2>Share</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+      </div>
+      <form onSubmit={grant} className="share-form">
+        <Field label="User id" hint="A user in your organisation.">
+          {(p) => <TextField {...p} value={userId} onChange={(e) => setUserId(e.target.value)} />}
+        </Field>
+        <div className="dlg-row">
+          <span className="dlg-row-label">Access</span>
+          <Select
+            value={relation}
+            onChange={setRelation}
+            options={[
+              { value: "view", label: "Can view" },
+              { value: "edit", label: "Can edit" },
+              { value: "manage", label: "Can manage" },
+            ]}
+          />
+        </div>
+        <Button type="submit" variant="primary" loading={busy}>
+          <Icon name="share" /> Grant access
+        </Button>
+      </form>
+    </aside>
+  );
+}
+
