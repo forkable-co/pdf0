@@ -2,6 +2,12 @@
 //! (`openapi-fetch` over `./api/schema`). The contract is the source of truth:
 //! `pnpm gen:api` regenerates `api/schema.d.ts` from `../openapi.json`, and the
 //! build fails (`gen:api:check`) if the committed schema drifts from it.
+//!
+//! pdf0 is server-authoritative: there is no client engine. Every edit is a
+//! named command run against the stored document — `engine.execute` bridges the
+//! PdfCraft engine's tool catalogue (`DocCtx::run_tool` → `Automation::call`),
+//! and the server persists the edited bytes with a bumped version. So the whole
+//! editing surface flows through `runTool` below.
 
 import createClient from "openapi-fetch";
 import type { paths } from "./api/schema";
@@ -14,8 +20,139 @@ export type DocumentSummary =
 export type PageInfo =
   paths["/v1/documents/{id}/pages"]["get"]["responses"]["200"]["content"]["application/json"];
 
-/// Whether a session is active (for gating the uploader/list behind sign-in).
-export async function currentUser(): Promise<{ user_id: string; tenant_id: string } | null> {
+/** The signed-in principal. The API exposes only ids; the display name shown in
+ *  the suite header is the email captured at sign-in (see App). */
+export type Principal = { user_id: string; tenant_id: string };
+
+/// Whether a session is active (for gating the workspace behind sign-in).
+export async function currentUser(): Promise<Principal | null> {
   const { data } = await api.GET("/v1/auth/me");
   return data ?? null;
+}
+
+/** The honest outcome of one engine tool (mirrors the server's `EngineOutcome`):
+ *  `ok` is whether the engine ran it without error, `changed` whether the document
+ *  actually changed (so the version bumped), `message` the engine's own guidance
+ *  on failure, and `result` the tool's own JSON payload. */
+export type ToolOutcome = {
+  ok: boolean;
+  changed: boolean;
+  message: string | null;
+  result: unknown;
+  /** The document version after the call (bumped only when a write changed it). */
+  version: number;
+};
+
+/** A command run failed before the engine even saw it (auth, concurrency, a
+ *  malformed request). Thrown by `runTool`; the UI shows `.message`. */
+export class CommandFailed extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly conflict = false,
+  ) {
+    super(message);
+    this.name = "CommandFailed";
+  }
+}
+
+type RunResult = { version: number; result: Record<string, unknown> };
+
+/** Run one engine tool against a document via `engine.execute`, with optimistic
+ *  concurrency (`expectedVersion` → 409 on a stale write). Resolves to the honest
+ *  outcome; rejects (CommandFailed) only on a transport/authorization/conflict
+ *  error — a tool the engine *ran but refused* resolves with `ok: false` so the
+ *  caller can surface the engine's own message rather than a generic failure. */
+export async function runTool(
+  id: string,
+  tool: string,
+  params: Record<string, unknown> = {},
+  expectedVersion?: number,
+): Promise<ToolOutcome> {
+  const { data, error, response } = await api.POST("/v1/documents/{id}/commands", {
+    params: { path: { id } },
+    body: {
+      command: "engine.execute",
+      // The contract types a command's params as an opaque object
+      // (`Record<string, never>`); the real shape is per-command, so we cast.
+      params: { command: tool, params } as unknown as Record<string, never>,
+      ...(expectedVersion != null ? { expected_version: expectedVersion } : {}),
+    },
+  });
+  if (error || !data) {
+    const status = response?.status ?? 0;
+    throw new CommandFailed(
+      status === 409
+        ? "This document changed in another tab. Reload and try again."
+        : status === 403
+          ? "You don't have permission to edit this document."
+          : "The command could not be run.",
+      status,
+      status === 409,
+    );
+  }
+  const body = data as RunResult;
+  const inner = (body.result ?? {}) as {
+    ok?: boolean;
+    changed?: boolean;
+    message?: string | null;
+    result?: unknown;
+  };
+  return {
+    ok: inner.ok ?? true,
+    changed: inner.changed ?? false,
+    message: inner.message ?? null,
+    result: inner.result ?? null,
+    version: body.version,
+  };
+}
+
+/** A trimmed document overview (`document.inspect`): page count + metadata. The
+ *  server shapes the engine's `doc_info`; its exact fields are passed through. */
+export type Overview = {
+  pages?: number;
+  title?: string | null;
+  author?: string | null;
+  subject?: string | null;
+  keywords?: string | null;
+  [k: string]: unknown;
+};
+
+export async function inspect(id: string): Promise<Overview | null> {
+  const { data } = await api.POST("/v1/documents/{id}/commands", {
+    params: { path: { id } },
+    body: { command: "document.inspect", params: {} },
+  });
+  const body = data as { result?: Overview } | undefined;
+  return body?.result ?? null;
+}
+
+/** One `text_find` match: its page and the line rectangles (in points, top-left
+ *  origin) that bound it. */
+export type FindMatch = { page: number; text: string; rects: number[][] };
+
+export async function findText(id: string, query: string): Promise<FindMatch[]> {
+  const out = await runTool(id, "text_find", { query, limit: 200 });
+  const r = out.result as { matches?: FindMatch[] } | null;
+  // text_find returns `{ matches: [...] }` (or page-keyed entries); normalise to
+  // the common shape, tolerating an engine that nests differently.
+  if (r && Array.isArray(r.matches)) return r.matches;
+  if (Array.isArray(r)) return r as FindMatch[];
+  return [];
+}
+
+/** Page count + the version it reflects (for cache-busting page images). */
+export async function pageInfo(id: string): Promise<PageInfo | null> {
+  const { data } = await api.GET("/v1/documents/{id}/pages", { params: { path: { id } } });
+  return data ?? null;
+}
+
+/** The URL of a page rendered to PNG at `dpi`, cache-busted on `version`. */
+export function pageImageUrl(id: string, page: number, dpi: number, version: number): string {
+  return `/v1/documents/${id}/pages/${page}?dpi=${dpi}&v=${version}`;
+}
+
+/** The download URL for a document in an export `format` (pdf, docx, txt, …). */
+export function downloadUrl(id: string, format?: string): string {
+  return `/v1/documents/${id}/download${format ? `?format=${encodeURIComponent(format)}` : ""}`;
 }
