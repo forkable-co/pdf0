@@ -187,6 +187,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/documents/{id}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /v1/documents/{id}/compare` — compare `{id}` (newer) against another
+         *     stored document (older) and store the marked-up result as a new document.
+         *     Mirrors word0's Compare: the result is a new document owned by the caller,
+         *     with the revised side picked from the tenant's list.
+         */
+        post: operations["compare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/documents/{id}/compare/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /v1/documents/{id}/compare/upload` — like [`compare`], but the older
+         *     revision is uploaded PDF bytes in the request body; options come from the
+         *     query string.
+         */
+        post: operations["compare_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/documents/{id}/download": {
         parameters: {
             query?: never;
@@ -343,6 +386,67 @@ export interface components {
         CommandResult: {
             result: Record<string, never>;
             /** Format: int64 */
+            version: number;
+        };
+        /**
+         * @description `POST /v1/documents/{id}/compare` body — compare the document at `{id}` (the
+         *     newer revision) against another stored document (the older one), chosen from
+         *     the tenant's list. The caller must be able to `view` both.
+         */
+        CompareReq: {
+            /**
+             * Format: uuid
+             * @description The older revision to compare against, by id.
+             */
+            other_id: string;
+            /** @description Title for the result document (default: `"Compare: <newer title>"`). */
+            title?: string | null;
+        };
+        /**
+         * @description The stored result of a Compare: a new PDF — the newer document with every
+         *     difference marked as a review comment — owned by the caller, plus the
+         *     engine's change summary.
+         */
+        CompareResult: {
+            byte_len: number;
+            /**
+             * Format: int64
+             * @description How many review comments were drawn into the result.
+             */
+            comments: number;
+            /** Format: int64 */
+            deleted: number;
+            /**
+             * Format: uuid
+             * @description The result document's id.
+             */
+            id: string;
+            /** @description The two revisions have identical text. */
+            identical: boolean;
+            /** Format: int64 */
+            inserted: number;
+            /** Format: int64 */
+            new_words: number;
+            /**
+             * Format: int64
+             * @description Word counts of the older and newer side.
+             */
+            old_words: number;
+            /**
+             * Format: int32
+             * @description The result's page count.
+             */
+            pages: number;
+            /**
+             * Format: int64
+             * @description Replaced / inserted / deleted runs of text.
+             */
+            replaced: number;
+            title: string;
+            /**
+             * Format: int64
+             * @description Optimistic-concurrency token; a freshly created document is at version 1.
+             */
             version: number;
         };
         ConvertResponse: {
@@ -806,6 +910,104 @@ export interface operations {
             };
             /** @description Stale expected_version (concurrent write) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    compare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The newer document's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompareReq"];
+            };
+        };
+        responses: {
+            /** @description Result stored; caller is owner */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompareResult"];
+                };
+            };
+            /** @description A document is not a parseable PDF */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No active session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The newer or older document is not viewable by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    compare_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The newer document's id */
+                id: string;
+                title: string | null;
+            };
+            cookie?: never;
+        };
+        /** @description Raw PDF bytes of the older revision */
+        requestBody: {
+            content: {
+                "application/pdf": number[];
+            };
+        };
+        responses: {
+            /** @description Result stored; caller is owner */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompareResult"];
+                };
+            };
+            /** @description A document is not a parseable PDF */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No active session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The newer document is not viewable by the caller */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

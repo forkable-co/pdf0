@@ -134,6 +134,8 @@ pub fn router(
         .route("/v1/documents/{id}", get(documents::get_one))
         .route("/v1/documents/{id}/raw", get(documents::get_raw))
         .route("/v1/documents/{id}/download", get(documents::get_download))
+        .route("/v1/documents/{id}/compare", post(documents::compare))
+        .route("/v1/documents/{id}/compare/upload", post(documents::compare_upload))
         .route("/v1/documents/{id}/pages", get(pages::page_info))
         .route("/v1/documents/{id}/pages/{page}", get(pages::page_png))
         .route("/v1/documents/{id}/inspect", get(pages::document_inspect))
