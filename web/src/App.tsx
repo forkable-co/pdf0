@@ -37,8 +37,17 @@ const APPS: SuiteApp[] = [{ key: "pdf0", name: "pdf0", href: "/app/" }];
 const RENDER_DPI = 150;
 const THUMB_DPI = 36;
 
+// The care0-family wordmark: the product name in the display face (ink), with a
+// trailing dot in the accent — the house mark shared with word0. and grid0.
 function Wordmark() {
-  return <span className="brandmark">pdf0</span>;
+  return (
+    <span className="brand-mark">
+      pdf0
+      <span className="brand-dot" aria-hidden>
+        .
+      </span>
+    </span>
+  );
 }
 
 export default function App() {
@@ -165,7 +174,7 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
   return (
     <div className="app">
       <SuiteHeader
-        product="pdf0"
+        product=""
         brand={<Wordmark />}
         apps={APPS}
         current="pdf0"

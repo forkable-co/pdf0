@@ -18,12 +18,20 @@ body {
   background: var(--bg, #eef3f8);
 }
 
-.brandmark {
+.brand-mark {
   font-family: var(--font-display, var(--font-sans));
   font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--accent, #c1272d);
+  letter-spacing: -0.03em;
+  color: var(--ink);
   font-size: 1.1rem;
+}
+.brand-dot {
+  color: var(--accent, #c1272d);
+}
+/* The suite header carries the house wordmark in its brand slot, so the product
+   span stays empty — hide it rather than leave a gap after the mark. */
+.ui-suitehead-product:empty {
+  display: none;
 }
 
 /* ── Splash / sign-in ───────────────────────────────────────────────────── */
@@ -53,7 +61,7 @@ body {
   flex-direction: column;
   gap: 16px;
 }
-.signin-head .brandmark {
+.signin-head .brand-mark {
   font-size: 1.7rem;
 }
 .signin-head p {
