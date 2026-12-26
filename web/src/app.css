@@ -735,3 +735,102 @@ body {
 .bm-edit > :first-child {
   flex: 1;
 }
+
+/* Comments panel (CommentsPanel.tsx). */
+.cm-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.cm-error {
+  margin: 4px 0 8px;
+  font-size: 0.82rem;
+  color: var(--accent, #c1272d);
+}
+.cm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cm-item {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--surface, #fff);
+}
+.cm-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cm-jump {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: none;
+  padding: 2px 0;
+  cursor: pointer;
+  font: inherit;
+  color: var(--ink);
+}
+.cm-jump:disabled {
+  cursor: default;
+}
+.cm-type {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+.cm-page {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.cm-author {
+  margin: 4px 0 0;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.cm-text {
+  margin: 4px 0 0;
+  font-size: 0.86rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cm-replies {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 6px 0 0 10px;
+  border-left: 2px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+}
+.cm-reply-author {
+  color: var(--muted);
+  font-weight: 600;
+}
+.cm-row2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+.cm-reply-form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+.cm-reply-form > :first-child {
+  flex: 1;
+}
