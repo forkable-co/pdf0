@@ -88,14 +88,14 @@ function num(s: string): number | undefined {
   return s.trim() !== "" && Number.isFinite(n) ? n : undefined;
 }
 
-function Body({ spec, currentPage, overview, onSubmit, onClose }: Props) {
+function Body({ spec, pageCount, currentPage, overview, onSubmit, onClose }: Props) {
   switch (spec.kind) {
     case "properties":
       return <PropertiesBody overview={overview} onSubmit={onSubmit} onClose={onClose} />;
     case "insertBlank":
       return <InsertBlankBody currentPage={currentPage} onSubmit={onSubmit} onClose={onClose} />;
     case "pageNumbers":
-      return <PageNumbersBody onSubmit={onSubmit} onClose={onClose} />;
+      return <PageNumbersBody pageCount={pageCount} onSubmit={onSubmit} onClose={onClose} />;
     case "scale":
       return <ScaleBody onSubmit={onSubmit} onClose={onClose} />;
     case "replace":
@@ -120,8 +120,10 @@ function PropertiesBody({ overview, onSubmit, onClose }: BodyProps & { overview:
   const [keywords, setKeywords] = useState(overview?.keywords ?? "");
   const ok = () => {
     const cmds: Cmd[] = [];
-    if (title !== (overview?.title ?? "")) cmds.push({ tool: "doc_rename", params: { name: title } });
+    // Title goes through doc_set_info (the PDF /Title metadata), not doc_rename —
+    // doc_rename only relabels the engine's in-memory handle and isn't persisted.
     const info: [string, string, string][] = [
+      ["Title", title, overview?.title ?? ""],
       ["Author", author, overview?.author ?? ""],
       ["Subject", subject, overview?.subject ?? ""],
       ["Keywords", keywords, overview?.keywords ?? ""],
@@ -175,12 +177,15 @@ const PAGE_STYLES = [
   { value: "none", label: "No numeral" },
 ];
 
-function PageNumbersBody({ onSubmit, onClose }: BodyProps) {
+function PageNumbersBody({ pageCount, onSubmit, onClose }: BodyProps & { pageCount: number }) {
+  const [from, setFrom] = useState("1");
+  const [to, setTo] = useState(String(pageCount));
   const [start, setStart] = useState("1");
   const [prefix, setPrefix] = useState("");
   const [style, setStyle] = useState("decimal");
   const ok = () => {
-    const params: Record<string, unknown> = { style };
+    // The engine requires the page range (`from`/`to`, 1-based) to number.
+    const params: Record<string, unknown> = { style, from: num(from) ?? 1, to: num(to) ?? pageCount };
     if (num(start) != null) params.start = num(start);
     if (prefix) params.prefix = prefix;
     onSubmit([{ tool: "page_number", params }]);
@@ -190,7 +195,11 @@ function PageNumbersBody({ onSubmit, onClose }: BodyProps) {
       <Row label="Numeral style">
         <Select value={style} onChange={setStyle} options={PAGE_STYLES} />
       </Row>
-      <Field label="Start at">{(p) => <TextField {...p} type="number" value={start} onChange={(e) => setStart(e.target.value)} />}</Field>
+      <div className="dlg-row2">
+        <Field label="From page">{(p) => <TextField {...p} type="number" min={1} value={from} onChange={(e) => setFrom(e.target.value)} />}</Field>
+        <Field label="To page">{(p) => <TextField {...p} type="number" min={1} value={to} onChange={(e) => setTo(e.target.value)} />}</Field>
+      </div>
+      <Field label="Start numbering at">{(p) => <TextField {...p} type="number" value={start} onChange={(e) => setStart(e.target.value)} />}</Field>
       <Field label="Prefix" hint='e.g. "Page " → "Page 1".'>
         {(p) => <TextField {...p} value={prefix} onChange={(e) => setPrefix(e.target.value)} />}
       </Field>

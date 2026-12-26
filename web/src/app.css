@@ -457,6 +457,11 @@ body {
   font-weight: 500;
   color: var(--ink);
 }
+.dlg-row2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
 .dlg-checks {
   display: flex;
   flex-direction: column;
