@@ -1,135 +1,169 @@
-# ADR 0004 — Digital signing & tenant key custody
+# ADR 0004 — Authoritative digital signing & tenant key custody
 
 ## Status
-Proposed. Design-only; no code. Supersedes the "deferred" note on cryptographic
-signing in issue #10. Signature *verification* already ships (`sign_list`, the
-Signatures panel); *visual* fill-&-sign (`fill_sign_add`) is unaffected. This ADR
-covers **applying a cryptographic (PKI) signature** to a document.
+Proposed. Design-only; no code. Resolves the "deferred" note on cryptographic
+signing in issue #10. Verification already ships (`sign_list`, the Signatures
+panel, #12); visual fill-&-sign (`fill_sign_add`) is unaffected. This ADR covers
+applying a cryptographic signature that an **external** party — a funder, auditor,
+government body — can verify as **authoritative**, i.e. trusted and durable, not
+just "a signature is present."
 
-## Context
+## Goal
 
-A cryptographic signature needs a **private key**. pdf0 has nowhere to put one.
+An org signs a PDF in pdf0, shares it outside the org, and the recipient's own
+viewer (Adobe Reader, an EU validator, etc.) shows **"Signed by <Org>, valid"**
+with no trust warning, and still verifies **years later** after the signing
+certificate has expired. That is the bar. It has three parts the design must meet:
 
-**What the engine gives us.** `sign_document` signs a document with a *digital ID*
-and writes the signed bytes out: `id` (a `.p12`/`.pfx` file or an OS-keychain
-reference), `password`, `out` (path), and optional `field`/`page`/`rect`,
-`reason`/`location`, and `certify` (certification level). `sign_id_create`
-generates a self-signed `.p12`. `sign_list` validates existing signatures (shipped,
-#12). `sign_trust` manages the trust store. The engine also supports RFC 3161
-timestamping (`TimestampAuthority`) for long-term validity. Crucially, the engine
-signs from a **local key file** and **writes to a local path** — it has no
-"sign with a key held in an external KMS" mode.
+1. **Trust anchoring** — the signing certificate chains to something the recipient
+   already trusts.
+2. **Trusted time** — a verifier can prove *when* it was signed (so it stays valid
+   past certificate expiry).
+3. **Long-term verifiability (LTV)** — the proof travels *in the file* (chain +
+   revocation evidence), so verification needs no live network and survives CA
+   infrastructure going away.
 
-**What pdf0/the platform give us — the gap.**
-- `0-libs` has **no reversible-secret / KMS / envelope-encryption** facility.
-  `zero-auth` only *hashes* (argon2 passwords, SHA-256 token hashes) — one-way, no
-  use for a key we must get back to sign with.
-- pdf0's only secrets today are an app-level k8s `Secret` (`DATABASE_URL` etc.),
-  not per-tenant data.
-- The suite runs no vault/HSM, and **must stay self-hostable by a small NGO**
-  (`core.md` #5): a design that *requires* a cloud KMS or an HSM is a non-starter
-  as the default.
+In standards terms: target **PAdES B-LT** (ETSI EN 319 142), not bare B-B.
 
-So the central problem is **custody**: where a tenant's signing key lives such that
-it is (a) tenant-isolated, (b) never stored in the clear, (c) usable by the engine
-(which wants a local file), and (d) deployable with no hosted-only dependency.
+## What the engine actually provides (verified, rev 3901956)
 
-The OS-keychain `id` forms (`keychain:` / `windows:`) are irrelevant — a headless
-multi-tenant Linux server has no per-tenant OS keychain.
+- `pdfcraft-sign` implements **PAdES** (ISO 32000-2 §12.8; ETSI EN 319 142):
+  `sign` (B-B), **`sign_with_timestamp`** (B-T), `timestamp_document` (a standalone
+  `/ETSI.RFC3161` document timestamp), and a **DSS** store (`dss::embed`) that
+  embeds certificates + OCSP/CRL evidence for **B-LT**. `TimestampAuthority` is a
+  **trait** (the app provides the RFC 3161 client); signing functions take a
+  `Document` + a `DigitalId` built from key **bytes** (`pkcs12::open`).
+- **Re-exported as `pdfcraft_engine::sign`** — pdf0 reaches all of this through its
+  existing `pdfcraft-engine` dependency; **no new crate** needed.
+- **Trust** (`sign::trust`) is built on the **EU Trusted Lists (eIDAS)**. Adobe's
+  AATL is deliberately **not** used (Adobe-authored data is off-limits). Adobe
+  Reader trusts the EUTL as well as AATL, so an **EUTL-anchored** certificate
+  verifies both in pdf0 *and* in Adobe/EU validators.
+
+**Two gaps that shape the plan:**
+- The **automation tool** `sign_document` (what `engine.execute` can reach) is
+  **B-B only** — no timestamp, no DSS. So pdf0 must call the re-exported
+  `pdfcraft_engine::sign` **library directly** in a dedicated command, not drive the
+  `sign_document` tool. (Bonus: the library takes key *bytes*, so the private key
+  never has to be written to disk — unlike the file-path `sign_document` tool.)
+- The engine **embeds** caller-supplied OCSP/CRL DER but does **not fetch/validate**
+  it yet ("the remaining piece of the LTV plan"). So building B-LT means pdf0
+  fetches the chain's revocation evidence (OCSP/CRL over HTTP) and hands it to
+  `dss::embed`.
+
+**Hard limit — no qualified signatures (QES).** The engine signs only from a
+software key (`.p12`); there is no PKCS#11 / HSM / remote-QSCD signer. So pdf0 can
+produce **Advanced** electronic signatures (AdES / PAdES B-LT) — authoritative and
+externally verifiable for the overwhelming majority of "share a signed document"
+needs — but **not Qualified** ones (eIDAS QES, legally equal to handwriting), which
+require a QSCD. QES is a separate, larger slice (see Future work).
 
 ## Decision
 
-### 1. Custody — envelope encryption in the database (self-host default)
+### 1. Assurance target: PAdES B-LT with an org-trusted certificate
 
-Store each tenant's signing identity (the `.p12` bytes + its password) in a new
-tenant-scoped, RLS-protected table, **encrypted** with a per-identity random data
-key; the data key is **wrapped** (encrypted) by a deployment **master key**. The
-plaintext key never touches the database or a log.
+- The org **brings a certificate anchored in the EU Trusted Lists** (an eIDAS
+  advanced/qualified-CA document-signing cert, or its own PKI the recipients
+  trust). This is the **only** path to authoritative external trust —
+  `sign_id_create` self-signed identities are for **internal/testing only** and are
+  surfaced as "not externally trusted."
+- Every authoritative signature is **timestamped (B-T)** by a configured RFC 3161
+  **TSA**, and **LTV-augmented (B-LT)** with the embedded chain + revocation.
 
-- **Master key source is pluggable** behind a `KeyWrapper` trait:
-  - default: an operator-provided 32-byte master key from a secret (env/k8s
-    `Secret`) — zero extra infrastructure, so an NGO can self-host;
-  - optional: a cloud KMS (AWS KMS / Azure Key Vault / GCP KMS) as the wrapper for
-    operators who have one — same table, stronger root-of-trust.
-- Tenant isolation is **defence in depth**: RLS scopes rows to the tenant *and*
-  each row is independently encrypted; a cross-tenant read returns ciphertext.
-- This custody mechanism is **app-agnostic** and belongs in `0-libs` as a new
-  `zero-secrets` (envelope encryption + pluggable `KeyWrapper`) once proven in
-  pdf0 — the same split ADR 0001 anticipates for the document store.
+### 2. Signing flow — a `document.sign` command calling the sign library directly
 
-### 2. Enrolment
+1. `require_user`; authz `edit` on the document **and** a `sign` permission on the
+   tenant's signing identity.
+2. Unwrap the tenant's key **in memory** (custody, §4) → `sign::pkcs12::open(bytes,
+   password)` → `DigitalId`. The key never touches disk.
+3. `pdfcraft_engine::sign::sign_with_timestamp(doc, id, opts, tsa)` where `tsa` is
+   pdf0's RFC 3161 client (implements `TimestampAuthority`, §3) → B-T bytes.
+4. Fetch the chain's OCSP/CRL, `dss::embed` the chain + evidence → **B-LT**.
+5. Persist as a **new version** (the pre-sign version is retained), zeroise the key
+   material. CPU-bound work runs on the render pool.
 
-A `manage`-gated flow to give a tenant a signing identity:
-- **Bring your own**: upload a CA-issued `.p12`/`.pfx` + password over TLS to a
-  one-time enrol endpoint; pdf0 re-encrypts it under the envelope and discards the
-  plaintext. (Use the credential-request/password-manager path where available;
-  never log or echo the password.)
-- **Generate**: `sign_id_create` mints a self-signed identity server-side (good for
-  internal/testing; not publicly trusted).
+### 3. Trusted time — a TSA client
 
-Enrolment is the one place a raw key crosses the boundary; it is explicit,
-`manage`-gated, and the only such place.
+pdf0 implements `TimestampAuthority` as an RFC 3161 HTTP client pointed at a
+configured TSA URL (many free and commercial eIDAS TSAs exist). A deployment that
+wants authoritative signatures **must** configure a TSA; without one, pdf0 offers
+only a B-B signature and says so (honest state).
 
-### 3. Signing flow — a new `document.sign` command
+### 4. Custody — envelope encryption in the database (self-host default)
 
-Mirror the confinement pattern proven by `document.compare` (#11): the fenced
-client never names a filesystem path; the server materialises what the engine needs
-*inside the per-request confinement root*.
+Per-tenant signing identity (`.p12` bytes + password) stored in a tenant-scoped,
+RLS-protected table, **envelope-encrypted**: a per-identity random data key wraps
+the secret, and a deployment **master key** wraps the data key via a pluggable
+`KeyWrapper`:
+- default: an operator-provided master key from a secret (env / k8s `Secret`) — no
+  extra infrastructure, so a small NGO can self-host;
+- optional: a cloud KMS as the wrapper, for operators who run one.
 
-1. `require_user`; authz `edit` on the document **and** `manage` (or a dedicated
-   `sign`) permission on the tenant's signing identity.
-2. Load + unwrap the tenant's key in memory (via `KeyWrapper`).
-3. Spill the `.p12` into the per-request confinement root (as `compare` spills the
-   other document); open the stored PDF there.
-4. `sign_document { id: <confined .p12>, password, out: <confined>, field/page/rect,
-   reason, location, certify }`; optionally add an RFC 3161 timestamp.
-5. Read the signed bytes back, persist as a new version (or a new document), zeroise
-   the key material and let the confinement root (ideally tmpfs) drop with the
-   request.
+Tenant isolation is defence in depth (RLS **and** per-row encryption; a cross-tenant
+read yields ciphertext). The key is plaintext only in process memory during a sign.
+This custody mechanism is app-agnostic → a candidate `0-libs` `zero-secrets` once
+proven in pdf0 (as ADR 0001 anticipates for the store).
 
-Signing runs on the render pool (CPU-bound), like compare/export.
+> Note: for the *highest* assurance the key would live in an HSM, which also gates
+> QES — but the engine cannot sign from an HSM today, so encrypted-at-rest software
+> custody is the right fit for the AdES level this ADR targets.
 
-### 4. Verification & trust
+### 5. Enrolment, trust config, verification
 
-Verification already ships (`sign_list`). Add trust configuration (`sign_trust`:
-which roots to trust, CRL/OCSP handling) as deployment config, and surface validity
-(incl. "trusted vs intact-but-untrusted", already modelled in the Signatures panel)
-honestly.
+- **Enrol** (gated): upload a CA `.p12` + password over TLS (re-encrypted under the
+  envelope, plaintext discarded), or `sign_id_create` for internal/testing.
+- **Trust config**: load the EU Trusted Lists (and any org roots) via `sign::trust`
+  for pdf0's own verification; keep the "trusted vs intact-but-untrusted"
+  distinction already in the Signatures panel.
+- **Verify**: `sign_list` (shipped) reports status, LTV presence and timestamp.
 
 ## Consequences
 
-- Operators get working signing with **no external dependency** (DB + a master-key
-  secret); those who run a KMS can plug it in without schema change.
-- Keys are encrypted at rest and tenant-isolated twice over (RLS + per-row
-  encryption); a DB dump without the master key yields nothing usable.
-- A raw key exists in process memory only during a sign, and on disk only inside the
-  ephemeral confinement root — never at the fenced client boundary.
-- New surface to get right: `zero-secrets` (or app-local first), the enrol flow, the
-  `document.sign` command, trust config, and migrations with RLS. Each is testable
-  through the command layer + the RLS harness.
-- Until built, signing stays **absent** from the UI (honest state); verification and
-  visual fill-&-sign remain available.
+- Signed documents are **externally authoritative and durable**: B-LT verifies
+  offline, in third-party viewers, after cert expiry — provided the org supplies an
+  EUTL-anchored cert and a TSA is configured.
+- pdf0 depends on `pdfcraft_engine::sign` directly for the `document.sign` command;
+  the automation `sign_document` tool (B-B) is not used for signing.
+- New work: `zero-secrets` (or app-local) custody; the `document.sign` command; an
+  RFC 3161 TSA client; OCSP/CRL fetching for LTV; trust-list config; migrations with
+  RLS. Each testable through the command layer + the RLS harness.
+- Private keys are encrypted at rest, tenant-isolated twice, and never written to
+  disk (library takes bytes).
+- Until built, signing stays **absent** from the UI; verification and visual
+  fill-&-sign remain.
 
 ## Alternatives considered
 
-- **KMS/HSM-only (keys never leave the KMS).** Strongest, but the engine cannot sign
-  via a remote key (no callback signer), and it breaks self-host for a small NGO.
-  Rejected as the default; retained as an optional `KeyWrapper` for the *master*
-  key.
-- **One org-wide signing identity mounted as a file/secret.** Simple, but not
-  per-tenant — wrong for a multi-tenant deployment, and co-mingles trust across
-  tenants. Could be a degenerate single-tenant case of the design above.
-- **Store keys as plaintext `bytea` under RLS only.** Rejected: a DB compromise or a
-  mis-scoped query leaks private keys; defence in depth requires encryption too.
+- **Drive the automation `sign_document` tool.** Simplest, but B-B only (no
+  timestamp/LTV) → not authoritative/durable, and needs the key on disk. Rejected.
+- **Self-signed identities (`sign_id_create`).** No external trust. Internal/testing
+  only.
+- **KMS/HSM-held keys (never leave the KMS).** Strongest and the path to QES, but the
+  engine has no remote/PKCS#11 signer, and a mandatory HSM breaks NGO self-host.
+  Rejected as the default; the KMS remains available as the *master-key* `KeyWrapper`.
+- **Plaintext keys under RLS only.** A DB dump or mis-scoped query leaks private
+  keys. Rejected — encryption is required too.
+
+## Future work — Qualified signatures (QES)
+
+eIDAS QES (legal equivalence to a handwritten signature) needs the key in a QSCD
+(HSM / smartcard / remote-QSCD operated by a QTSP) and remote signing. The engine
+would need a remote/PKCS#11 signer (sign the CMS digest via an external device). If
+an org's legal requirement is specifically *qualified*, that is a distinct project
+spanning the engine fork and a QTSP integration — out of scope here.
 
 ## Open decisions (need the operator/team)
 
-1. Master-key source for v1: ship the env/secret `KeyWrapper` only, or include a KMS
-   wrapper from the start? (Recommend: env/secret first, KMS as a fast follow.)
-2. `zero-secrets` in `0-libs` now, or prove it app-local in pdf0 first? (Recommend:
-   app-local first, promote once stable — as ADR 0001 did for the store.)
-3. Enrolment: support upload *and* generate in v1, or upload only?
-4. Result model: sign in place (new version) or produce a new signed document (as
-   `document.compare` does)? (Recommend: new version, with the pre-sign version
-   retained.)
-5. Timestamping (RFC 3161) in v1 or later, and which TSA by default?
+1. v1 assurance floor: ship **B-LT** from the start, or **B-T** first (timestamp)
+   with LTV as a fast follow? (Recommend B-T first, B-LT immediately after — B-T is
+   the hard part for durability; LTV adds offline/revocation.)
+2. Default TSA, and do we require one for signing to be offered? (Recommend: require
+   a configured TSA for authoritative signing; otherwise offer none.)
+3. `zero-secrets` in `0-libs` now, or app-local in pdf0 first? (Recommend app-local
+   first, promote once stable.)
+4. Master-key wrapper for v1: env/secret only, or KMS too? (Recommend env/secret
+   first.)
+5. Trust lists: ship with the EU Trusted Lists loaded by default, plus operator-added
+   org roots?
+6. Is **QES** an actual requirement for any target org? If yes, it changes scope
+   materially (see Future work).
