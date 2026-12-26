@@ -217,14 +217,37 @@ fn is_fenced(name: &str) -> bool {
     FENCED.contains(&name)
 }
 
+/// Keys the engine uses for a filesystem path, a list of them, or a directory.
+const PATH_KEYS: &[&str] = &["path", "paths", "input", "output", "files", "dir", "folder"];
+
 /// A tool whose JSON arguments reach the filesystem (a path/file list). Refused by
-/// `engine.execute` so a command can only touch the managed document, never disk.
+/// `engine.execute` so a command can only touch the managed document, never disk
+/// (ADR 0002).
+///
+/// The fence keys on *value*, not merely on key name, because the engine reuses
+/// some of these names for in-document structure: a bookmark's `path` is a list of
+/// 1-based positions (`[2, 1]`), and `measure_snap.paths` is a boolean. Every
+/// filesystem path the engine takes is a string (or a list / batch-entry of
+/// strings), so a key counts only when its value is, or contains, a string. This
+/// still refuses any real path — including one smuggled inside a `path` array —
+/// while letting the purely in-document structural tools (bookmark edit, snap)
+/// through.
 fn has_path_arg(params: &Value) -> bool {
-    const PATH_KEYS: &[&str] = &["path", "paths", "input", "output", "files", "dir", "folder"];
-    params
-        .as_object()
-        .map(|m| PATH_KEYS.iter().any(|k| m.contains_key(*k)))
-        .unwrap_or(false)
+    let Some(m) = params.as_object() else { return false };
+    PATH_KEYS.iter().any(|k| m.get(*k).is_some_and(value_is_fs_path))
+}
+
+/// Whether a JSON value is, or contains, a filesystem-path string. A bare string,
+/// or any string nested in an array (a file list) or an object (a batch entry such
+/// as `{ input, output }`), counts; numbers, booleans and integer arrays (a
+/// structural bookmark path) do not.
+fn value_is_fs_path(v: &Value) -> bool {
+    match v {
+        Value::String(_) => true,
+        Value::Array(items) => items.iter().any(value_is_fs_path),
+        Value::Object(map) => map.values().any(value_is_fs_path),
+        _ => false,
+    }
 }
 
 /// Whether the engine marks a tool read-only (from `tools()` metadata).
@@ -443,6 +466,32 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(e2, CommandError::BadParams(_)), "path args are refused");
+        // A filesystem path smuggled inside an array is still refused.
+        let e3 = reg
+            .dispatch(&ctx, "engine.execute", json!({ "command": "bookmark_delete", "params": { "path": ["/etc/passwd"] } }), true)
+            .await
+            .unwrap_err();
+        assert!(matches!(e3, CommandError::BadParams(_)), "a string inside a path array is refused");
+        // A structural bookmark path (integer positions, not a file) is NOT fenced:
+        // it reaches the engine, which reports its own honest outcome (here: no such
+        // bookmark on a blank document), rather than the path-fence refusal.
+        let ok = reg
+            .dispatch(&ctx, "engine.execute", json!({ "command": "bookmark_delete", "params": { "path": [1] } }), true)
+            .await;
+        assert!(ok.is_ok(), "a structural integer path passes the fence, got {ok:?}");
+    }
+
+    #[test]
+    fn fs_path_fence_keys_on_value_not_name() {
+        // Strings, string lists and batch entries are filesystem paths.
+        assert!(has_path_arg(&json!({ "path": "/etc/passwd" })));
+        assert!(has_path_arg(&json!({ "paths": ["a.pdf", "b.pdf"] })));
+        assert!(has_path_arg(&json!({ "files": [{ "input": "a.pdf", "output": "b.pdf" }] })));
+        assert!(has_path_arg(&json!({ "path": ["ok", 1] })), "any string in the array counts");
+        // In-document structural uses of the same key names are not filesystem paths.
+        assert!(!has_path_arg(&json!({ "path": [2, 1] })), "a bookmark tree path");
+        assert!(!has_path_arg(&json!({ "paths": true })), "measure_snap.paths flag");
+        assert!(!has_path_arg(&json!({ "doc": 1, "page": 2 })), "no path key at all");
     }
 
     #[tokio::test]
