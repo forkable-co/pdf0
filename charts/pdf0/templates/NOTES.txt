@@ -19,5 +19,5 @@ Reach the app:
   then open http://localhost:{{ .Values.service.port }}/app/
 {{- end }}
 
-Note: sessions are in-memory (per-pod) for now, so keep replicaCount=1 until a
-shared session store lands.
+Sessions are stored in Postgres (they survive restarts and span replicas), and v0
+opens the engine per request, so replicaCount may be raised freely.
