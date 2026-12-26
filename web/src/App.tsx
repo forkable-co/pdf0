@@ -27,6 +27,7 @@ import {
 import { Icon } from "./Icon";
 import { Ribbon, type RunExtra } from "./Ribbon";
 import { EditDialog, type Cmd, type DialogSpec } from "./dialogs";
+import { ToolExplorer } from "./ToolExplorer";
 import type { RibbonItem, ToolMode } from "./ribbonLayout";
 
 /** The products this deployment can reach, for the suite launcher. Standalone,
@@ -266,7 +267,7 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
   const [tab, setTab] = useState("Home");
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [panel, setPanel] = useState<"none" | "info" | "find" | "share">("none");
+  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools">("none");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -400,6 +401,7 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
           else if (item.action === "info") setPanel((p) => (p === "info" ? "none" : "info"));
           else if (item.action === "find") setPanel((p) => (p === "find" ? "none" : "find"));
           else if (item.action === "share") setPanel((p) => (p === "share" ? "none" : "share"));
+          else if (item.action === "tools") setPanel((p) => (p === "tools" ? "none" : "tools"));
           break;
       }
     },
@@ -466,6 +468,20 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
         {panel === "info" && <InfoPanel overview={overview} doc={doc} onClose={() => setPanel("none")} />}
         {panel === "find" && <FindPanel docId={doc.id} onJump={(p) => setPage(p)} onClose={() => setPanel("none")} />}
         {panel === "share" && <SharePanel docId={doc.id} onClose={() => setPanel("none")} onFlash={flash} />}
+        {panel === "tools" && (
+          <ToolExplorer
+            docId={doc.id}
+            version={version}
+            currentPage={page}
+            onClose={() => setPanel("none")}
+            onDidWrite={(v) => {
+              setVersion(v);
+              refreshPages();
+              loadOverview();
+              onChanged();
+            }}
+          />
+        )}
       </div>
 
       {dialog && (

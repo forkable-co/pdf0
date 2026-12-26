@@ -54,7 +54,7 @@ export type RibbonItem =
     }
   | { kind: "dialog"; label: string; icon: string; big?: boolean; dialog: DialogKind }
   | { kind: "mode"; label: string; icon: string; big?: boolean; mode: ToolMode }
-  | { kind: "action"; label: string; icon: string; big?: boolean; action: "import" | "info" | "share" | "find" }
+  | { kind: "action"; label: string; icon: string; big?: boolean; action: "import" | "info" | "share" | "find" | "tools" }
   | {
       kind: "download";
       label: string;
@@ -94,6 +94,10 @@ export const RIBBON: RibbonTab[] = [
           { kind: "action", label: "Info", icon: "info", action: "info" },
           { kind: "action", label: "Share", icon: "share", action: "share" },
         ],
+      },
+      {
+        name: "Advanced",
+        items: [{ kind: "action", label: "All tools", icon: "tools", big: true, action: "tools" }],
       },
     ],
   },

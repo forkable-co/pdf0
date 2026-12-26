@@ -510,3 +510,137 @@ body {
   background: var(--accent, #c1272d);
   color: var(--on-accent, #fff);
 }
+
+/* Tool Explorer — the full-catalogue parity surface (ToolExplorer.tsx). */
+.side--wide {
+  width: 380px;
+}
+.tx-sub {
+  margin: 0 0 12px;
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.tx-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  padding: 16px 0;
+}
+.tx-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.tx-cat-name {
+  margin: 0 0 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.tx-cat ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tx-tool {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+  font: inherit;
+}
+.tx-tool:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+.tx-tool:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.tx-tool-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tx-tool-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.tx-tool-name {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+.tx-badges {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* The per-tool generated form (inside the kit Dialog). */
+.tx-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tx-form-name {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+}
+.tx-desc {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.tx-hint {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.tx-warn {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--accent, #c1272d);
+}
+.tx-result {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 0.84rem;
+}
+.tx-result p {
+  margin: 4px 0 0;
+}
+.tx-result--warn {
+  border-color: var(--accent, #c1272d);
+}
+.tx-json {
+  margin: 8px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.74rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
