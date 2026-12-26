@@ -31,6 +31,7 @@ import { ToolExplorer } from "./ToolExplorer";
 import { BookmarksPanel } from "./BookmarksPanel";
 import { CommentsPanel } from "./CommentsPanel";
 import { FormsPanel } from "./FormsPanel";
+import { SignaturesPanel } from "./SignaturesPanel";
 import type { RibbonItem, ToolMode } from "./ribbonLayout";
 
 /** The products this deployment can reach, for the suite launcher. Standalone,
@@ -270,7 +271,7 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
   const [tab, setTab] = useState("Home");
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools" | "bookmarks" | "comments" | "forms">("none");
+  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools" | "bookmarks" | "comments" | "forms" | "signatures">("none");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -408,6 +409,7 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
           else if (item.action === "bookmarks") setPanel((p) => (p === "bookmarks" ? "none" : "bookmarks"));
           else if (item.action === "comments") setPanel((p) => (p === "comments" ? "none" : "comments"));
           else if (item.action === "forms") setPanel((p) => (p === "forms" ? "none" : "forms"));
+          else if (item.action === "signatures") setPanel((p) => (p === "signatures" ? "none" : "signatures"));
           break;
       }
     },
@@ -527,6 +529,14 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
               refreshPages();
               onChanged();
             }}
+          />
+        )}
+        {panel === "signatures" && (
+          <SignaturesPanel
+            docId={doc.id}
+            version={version}
+            onJump={(p) => setPage(p)}
+            onClose={() => setPanel("none")}
           />
         )}
       </div>

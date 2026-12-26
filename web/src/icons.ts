@@ -57,6 +57,7 @@ export const ICONS: Record<string, string> = {
   pageLast: wrap('<path d="M6 5l7 7-7 7"/><path d="M17 5v14"/>'),
   pointer: wrap('<path d="M5 3l6 16 2.3-6.7L20 10 5 3z"/>'),
   close: wrap('<path d="M6 6l12 12M18 6L6 18"/>'),
+  signature: wrap('<path d="M3 17c2.5 0 3-9 4.5-9S9 15 10.5 15 12 9 13.5 9 15 13 17 13c1.2 0 2-.6 3-1.5"/><path d="M3 21h18"/>'),
   doc: wrap('<path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/>'),
 };
 
