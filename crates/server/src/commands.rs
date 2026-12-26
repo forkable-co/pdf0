@@ -235,16 +235,25 @@ impl DocCtx {
             .is_some_and(|n| n > 0)
     }
 
-    /// Whether the engine has a usable OCR engine (models loaded). Mirrors the
-    /// engine's own `ocr_status.available`, which is true only when the `ocrs`
-    /// models are found (via `PDFCRAFT_MODELS`) or Tesseract is installed. Used at
-    /// startup to decide the OCR capability — so OCR is offered only when it works.
-    pub fn ocr_available(&self) -> bool {
-        let Ok(mut g) = self.lock() else { return false };
-        call_json(&mut g.automation, "ocr_status", &json!({}))
-            .ok()
-            .and_then(|v| v.get("available").and_then(Value::as_bool))
-            .unwrap_or(false)
+    /// The OCR engine to use, or `None` when OCR is unavailable. Reads the engine's
+    /// `ocr_status` (no `doc` — it is a global tool) and returns the first *loaded*
+    /// engine, preferring the in-process `ocrs` (higher quality) over the bundled
+    /// `tesseract`. Used at startup to decide the OCR capability and tell the UI
+    /// which engine to name on `ocr_recognize` (whose own default is `ocrs`).
+    pub fn ocr_engine(&self) -> Option<String> {
+        let mut g = self.lock().ok()?;
+        let status = call_json(&mut g.automation, "ocr_status", &json!({})).ok()?;
+        let engines = status.get("engines").and_then(Value::as_array)?;
+        let usable: Vec<&str> = engines
+            .iter()
+            .filter(|e| e.get("available").and_then(Value::as_bool).unwrap_or(false))
+            .filter_map(|e| e.get("id").and_then(Value::as_str))
+            .collect();
+        if usable.contains(&"ocrs") {
+            Some("ocrs".into())
+        } else {
+            usable.first().map(|s| (*s).to_string())
+        }
     }
 }
 

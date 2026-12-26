@@ -391,11 +391,13 @@ export interface components {
         };
         /** @description Optional server features. Extend as more become deployment-gated. */
         Capabilities: {
-            /**
-             * @description OCR is available (the engine loaded usable models via `PDFCRAFT_MODELS`).
-             *     When false the UI offers no OCR; off by default.
-             */
+            /** @description OCR is available on this deployment. When false the UI offers no OCR. */
             ocr: boolean;
+            /**
+             * @description The OCR engine the server will use (`ocrs` or `tesseract`), or null when
+             *     OCR is off. The UI names it on `ocr_recognize` (whose own default is `ocrs`).
+             */
+            ocr_engine?: string | null;
         };
         /**
          * @description OpenAPI mirror of `zero_command::CommandMeta` (an external type that cannot

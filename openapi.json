@@ -943,7 +943,14 @@
         "properties": {
           "ocr": {
             "type": "boolean",
-            "description": "OCR is available (the engine loaded usable models via `PDFCRAFT_MODELS`).\nWhen false the UI offers no OCR; off by default."
+            "description": "OCR is available on this deployment. When false the UI offers no OCR."
+          },
+          "ocr_engine": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The OCR engine the server will use (`ocrs` or `tesseract`), or null when\nOCR is off. The UI names it on `ocr_recognize` (whose own default is `ocrs`)."
           }
         }
       },

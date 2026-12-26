@@ -18,14 +18,13 @@ pub struct Config {
     /// `docs/platform-identity-and-shell.md`). Unset (the default) → pdf0 runs its
     /// own password login exactly as before; this is purely additive.
     pub id0: Option<Id0Config>,
-    /// OCR models directory (`PDFCRAFT_MODELS`): the folder holding the `ocrs`
-    /// detection + recognition models the engine reads. Its presence is the OCR
-    /// feature flag — unset (the default) means OCR is off and nothing in the UI
-    /// offers it. The operator provisions the models; pdf0 ships none. Whether OCR
-    /// is actually *usable* is confirmed separately at startup (the models must
-    /// load), so a dir with no valid models leaves OCR off (honest state).
-    pub ocr_models: Option<String>,
 }
+// OCR engine selection is read from the engine at startup, not from config: the
+// image bundles tesseract (Apache-2.0), and an operator may add the in-process
+// `ocrs` engine by pointing the engine's own `PDFCRAFT_MODELS` at its models
+// (pdf0 ships none — they are CC-BY-SA, off our licence allow-list). pdf0 does not
+// read that variable itself; it detects whichever engine loaded (see main.rs,
+// DocCtx::ocr_engine) and reports it via /v1/capabilities.
 
 /// Settings for accepting identity-provider (Keycloak) tokens. Enabled by providing
 /// the provider's JWKS — either a URL to fetch at startup (`ID0_JWKS_URL`, e.g.
@@ -66,7 +65,6 @@ impl Config {
                     audience: std::env::var("ID0_AUDIENCE").unwrap_or_else(|_| "0-suite".to_string()),
                 })
             },
-            ocr_models: std::env::var("PDFCRAFT_MODELS").ok().filter(|s| !s.is_empty()),
         })
     }
 }

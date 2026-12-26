@@ -6,12 +6,15 @@
 // So this panel never appears on a deployment that can't actually run OCR —
 // honest state, and no model bytes ship with pdf0.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Field, IconButton, Select } from "@forkable-co/ui";
-import { runTool, CommandFailed } from "./api";
+import { capabilities, runTool, CommandFailed } from "./api";
 import { Icon } from "./Icon";
 
 type OcrResult = { words?: number; pages?: unknown[] };
+
+// Human labels for the engine ids the server reports.
+const ENGINE_LABEL: Record<string, string> = { ocrs: "ocrs", tesseract: "Tesseract" };
 
 // The languages the built-in ocrs models read. English is the default.
 const LANGS = [
@@ -32,9 +35,19 @@ export type OcrPanelProps = {
 
 export function OcrPanel({ docId, version, onClose, onDidWrite }: OcrPanelProps) {
   const [lang, setLang] = useState("en");
+  const [engine, setEngine] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<OcrResult | null>(null);
+
+  // The engine the server will use (ocrs or tesseract), from /v1/capabilities.
+  // ocr_recognize defaults to ocrs, so when only tesseract is present (the bundled
+  // self-host default) we must name it explicitly — the server already resolved it.
+  useEffect(() => {
+    capabilities()
+      .then((c) => setEngine(c.ocr_engine))
+      .catch(() => setEngine(null));
+  }, []);
 
   async function recognize() {
     setBusy(true);
@@ -42,7 +55,9 @@ export function OcrPanel({ docId, version, onClose, onDidWrite }: OcrPanelProps)
     setResult(null);
     try {
       // All pages; pages that already have text are skipped by the engine.
-      const out = await runTool(docId, "ocr_recognize", { lang }, version);
+      const params: Record<string, unknown> = { language: lang };
+      if (engine) params.engine = engine;
+      const out = await runTool(docId, "ocr_recognize", params, version);
       if (!out.ok) setError(out.message ?? "OCR could not run.");
       else {
         setResult((out.result ?? {}) as OcrResult);
@@ -71,6 +86,8 @@ export function OcrPanel({ docId, version, onClose, onDidWrite }: OcrPanelProps)
       <Field label="Language">
         {() => <Select ariaLabel="OCR language" value={lang} onChange={setLang} options={LANGS} />}
       </Field>
+
+      {engine && <p className="ocr-engine">Engine: {ENGINE_LABEL[engine] ?? engine}</p>}
 
       {error && <p className="ocr-error" role="alert">{error}</p>}
 

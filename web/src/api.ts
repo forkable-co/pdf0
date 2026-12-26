@@ -214,13 +214,13 @@ export function pageImageUrl(id: string, page: number, dpi: number, version: num
 }
 
 /** This deployment's optional-feature flags (see `/v1/capabilities`). */
-export type Capabilities = { ocr: boolean };
+export type Capabilities = { ocr: boolean; ocr_engine: string | null };
 
 /** Fetch the deployment's capabilities, so the UI offers only what works.
  *  Falls back to all-off if the endpoint can't be reached. */
 export async function capabilities(): Promise<Capabilities> {
   const { data } = await api.GET("/v1/capabilities");
-  return data ?? { ocr: false };
+  return { ocr: data?.ocr ?? false, ocr_engine: data?.ocr_engine ?? null };
 }
 
 /** The download URL for a document in an export `format` (pdf, docx, txt, …). */

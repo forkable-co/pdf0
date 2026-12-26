@@ -1160,3 +1160,8 @@ body {
   font-size: 0.86rem;
   color: var(--ink, #0f1f2e);
 }
+.ocr-engine {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--faint, #8295a6);
+}

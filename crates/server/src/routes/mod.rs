@@ -52,10 +52,10 @@ pub struct AppState {
     /// When set, pdf0 also accepts id0-issued bearer tokens (validated against the
     /// provider's JWKS). `None` → password login only.
     pub id0: Option<std::sync::Arc<crate::id0::Verifier>>,
-    /// Whether OCR is available on this deployment (the engine found usable models
-    /// via `PDFCRAFT_MODELS`). Reported by `/v1/capabilities` so the UI offers OCR
-    /// only when it works; off by default.
-    pub ocr_enabled: bool,
+    /// The OCR engine this deployment will use (`ocrs` or `tesseract`), or `None`
+    /// when OCR is unavailable. Reported by `/v1/capabilities` so the UI offers OCR
+    /// only when it works and names the right engine on `ocr_recognize`.
+    pub ocr_engine: Option<String>,
 }
 
 /// Build the session-manager layer over a Postgres-backed store.
@@ -91,7 +91,7 @@ pub fn router(
     sessions: SessionManagerLayer<PostgresStore>,
     web_dist: &str,
     id0: Option<std::sync::Arc<crate::id0::Verifier>>,
-    ocr_enabled: bool,
+    ocr_engine: Option<String>,
 ) -> Router {
     let state = AppState {
         store,
@@ -100,7 +100,7 @@ pub fn router(
         render_pool: crate::render_pool::RenderPool::new(crate::render_pool::default_concurrency()),
         authz: crate::authz::AuthzCache::new(AUTHZ_CACHE_TTL),
         id0,
-        ocr_enabled,
+        ocr_engine,
     };
 
     // The built SPA under /app: real files in /app/assets/* are served from disk;
