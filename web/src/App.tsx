@@ -30,6 +30,7 @@ import { EditDialog, type Cmd, type DialogSpec } from "./dialogs";
 import { ToolExplorer } from "./ToolExplorer";
 import { BookmarksPanel } from "./BookmarksPanel";
 import { CommentsPanel } from "./CommentsPanel";
+import { FormsPanel } from "./FormsPanel";
 import type { RibbonItem, ToolMode } from "./ribbonLayout";
 
 /** The products this deployment can reach, for the suite launcher. Standalone,
@@ -269,7 +270,7 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
   const [tab, setTab] = useState("Home");
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools" | "bookmarks" | "comments">("none");
+  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools" | "bookmarks" | "comments" | "forms">("none");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -406,6 +407,7 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
           else if (item.action === "tools") setPanel((p) => (p === "tools" ? "none" : "tools"));
           else if (item.action === "bookmarks") setPanel((p) => (p === "bookmarks" ? "none" : "bookmarks"));
           else if (item.action === "comments") setPanel((p) => (p === "comments" ? "none" : "comments"));
+          else if (item.action === "forms") setPanel((p) => (p === "forms" ? "none" : "forms"));
           break;
       }
     },
@@ -505,6 +507,19 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
             docId={doc.id}
             version={version}
             currentPage={page}
+            onJump={(p) => setPage(p)}
+            onClose={() => setPanel("none")}
+            onDidWrite={(v) => {
+              setVersion(v);
+              refreshPages();
+              onChanged();
+            }}
+          />
+        )}
+        {panel === "forms" && (
+          <FormsPanel
+            docId={doc.id}
+            version={version}
             onJump={(p) => setPage(p)}
             onClose={() => setPanel("none")}
             onDidWrite={(v) => {

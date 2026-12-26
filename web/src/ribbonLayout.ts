@@ -54,7 +54,7 @@ export type RibbonItem =
     }
   | { kind: "dialog"; label: string; icon: string; big?: boolean; dialog: DialogKind }
   | { kind: "mode"; label: string; icon: string; big?: boolean; mode: ToolMode }
-  | { kind: "action"; label: string; icon: string; big?: boolean; action: "import" | "info" | "share" | "find" | "tools" | "bookmarks" | "comments" }
+  | { kind: "action"; label: string; icon: string; big?: boolean; action: "import" | "info" | "share" | "find" | "tools" | "bookmarks" | "comments" | "forms" }
   | {
       kind: "download";
       label: string;
@@ -151,6 +151,10 @@ export const RIBBON: RibbonTab[] = [
           { kind: "action", label: "Find", icon: "find", big: true, action: "find" },
           { kind: "dialog", label: "Replace", icon: "replace", big: true, dialog: "replace" },
         ],
+      },
+      {
+        name: "Forms",
+        items: [{ kind: "action", label: "Fill form", icon: "form", big: true, action: "forms" }],
       },
     ],
   },
