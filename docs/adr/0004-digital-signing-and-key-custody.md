@@ -1,8 +1,23 @@
 # ADR 0004 — Authoritative digital signing & tenant key custody
 
 ## Status
-Proposed. Design-only; no code. Resolves the "deferred" note on cryptographic
-signing in issue #10. Verification already ships (`sign_list`, the Signatures
+Accepted (v0 target: **Advanced** signatures, PAdES B-LT). Resolves the "deferred"
+note on cryptographic signing in issue #10. Implementation follows in slices.
+
+**Decisions taken** (the "open decisions" below, resolved):
+1. v1 assurance floor: **B-T first, then B-LT** (B-T is the hard part; LTV follows).
+2. A configured RFC 3161 **TSA is required** for authoritative signing; without one,
+   only a B-B signature is offered, labelled as such.
+3. Custody lives **app-local in pdf0 first**, promoted to `0-libs` `zero-secrets`
+   once stable.
+4. Master-key wrapper: **env/secret by default**; KMS wrapper is a fast follow.
+5. Ship with the **EU Trusted Lists loaded**, plus operator-added org roots.
+6. **QES is out of scope for v0** (no target org requires it yet; "contracts" is the
+   request-signatures workflow — issue #16 — not qualified self-signing). The
+   `ExternalKey` path keeps QES reachable later without re-architecting.
+
+This ADR is the org's *own-seal* signing. The DocuSign-style **request-signatures
+workflow** (collecting others' signatures) is issue #16 and *reuses* this seal. Verification already ships (`sign_list`, the Signatures
 panel, #12); visual fill-&-sign (`fill_sign_add`) is unaffected. This ADR covers
 applying a cryptographic signature that an **external** party — a funder, auditor,
 government body — can verify as **authoritative**, i.e. trusted and durable, not
