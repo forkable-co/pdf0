@@ -221,6 +221,19 @@ impl DocCtx {
             .map_err(|e| CommandError::Failed(format!("read compared: {e}")))?;
         Ok((bytes, summary))
     }
+
+    /// Whether the open document carries at least one *applied* signature. Such a
+    /// document must not be rewritten: our normalising [`serialize`] does a full
+    /// save, which the engine refuses on a signed file because it would invalidate
+    /// the signature. Import stores a signed PDF as its original bytes instead.
+    pub fn is_signed(&self) -> bool {
+        let Ok(mut g) = self.lock() else { return false };
+        let doc = g.doc;
+        call_json(&mut g.automation, "sign_list", &json!({ "doc": doc }))
+            .ok()
+            .and_then(|v| v.get("signed").and_then(Value::as_u64))
+            .is_some_and(|n| n > 0)
+    }
 }
 
 /// The honest result of running one engine tool (see [`DocCtx::run_tool`]).
@@ -594,6 +607,29 @@ mod tests {
         let bytes = ctx.serialize().expect("serialize pdf");
         assert!(bytes.starts_with(b"%PDF"), "blank export is a PDF document");
         assert!(ctx.page_count() >= 1, "a blank PDF has at least one page");
+    }
+
+    /// A minimal digitally-signed PDF (see NOTICE): import must store it as-is.
+    const SIGNED_PDF: &[u8] = include_bytes!("testdata_signed.pdf");
+
+    #[tokio::test]
+    async fn signed_pdf_is_detected_and_refuses_a_full_rewrite() {
+        let ctx = DocCtx::open(SIGNED_PDF).expect("open signed pdf");
+        assert!(ctx.is_signed(), "the fixture carries an applied signature");
+        // A full-rewrite serialize is exactly what import must skip for a signed doc.
+        assert!(ctx.serialize().is_err(), "rewriting a signed PDF is refused by the engine");
+        // sign_list is readable and reports the signature (what the panel shows).
+        let out = registry()
+            .dispatch(&ctx, "engine.read", json!({ "command": "sign_list" }), false)
+            .await
+            .expect("sign_list read");
+        let inner = &out["result"];
+        assert!(inner["signed"].as_u64().unwrap_or(0) >= 1, "at least one signature is listed");
+    }
+
+    #[tokio::test]
+    async fn a_blank_document_is_not_signed() {
+        assert!(!DocCtx::new_blank().expect("blank").is_signed());
     }
 
     #[tokio::test]

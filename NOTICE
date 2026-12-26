@@ -29,3 +29,9 @@ its upstream licence and notice:
 
 Upstream: lopdf (https://github.com/J-F-Liu/lopdf),
 vello_common / vello_cpu (https://github.com/linebender/vello).
+
+Test fixture:
+  * crates/server/src/testdata_signed.pdf — a minimal digitally-signed PDF
+    (x509-rsa-sha1), from PdfCraft's sign test data (storytold/pdfcraft fork,
+    MIT/Apache-2.0). Used only to test that a signed document is imported
+    without being rewritten.

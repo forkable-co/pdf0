@@ -32,6 +32,7 @@ import { BookmarksPanel } from "./BookmarksPanel";
 import { CommentsPanel } from "./CommentsPanel";
 import { FormsPanel } from "./FormsPanel";
 import { ComparePanel } from "./ComparePanel";
+import { SignaturesPanel } from "./SignaturesPanel";
 import type { RibbonItem, ToolMode } from "./ribbonLayout";
 
 /** The products this deployment can reach, for the suite launcher. Standalone,
@@ -280,7 +281,7 @@ function Editor({ doc, onBack, onChanged, onOpenDoc }: { doc: DocumentSummary; o
   const [tab, setTab] = useState("Home");
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools" | "bookmarks" | "comments" | "forms" | "compare">("none");
+  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools" | "bookmarks" | "comments" | "forms" | "compare" | "signatures">("none");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -419,6 +420,7 @@ function Editor({ doc, onBack, onChanged, onOpenDoc }: { doc: DocumentSummary; o
           else if (item.action === "comments") setPanel((p) => (p === "comments" ? "none" : "comments"));
           else if (item.action === "forms") setPanel((p) => (p === "forms" ? "none" : "forms"));
           else if (item.action === "compare") setPanel((p) => (p === "compare" ? "none" : "compare"));
+          else if (item.action === "signatures") setPanel((p) => (p === "signatures" ? "none" : "signatures"));
           break;
       }
     },
@@ -545,6 +547,14 @@ function Editor({ doc, onBack, onChanged, onOpenDoc }: { doc: DocumentSummary; o
             docId={doc.id}
             docTitle={doc.title}
             onOpenDoc={onOpenDoc}
+            onClose={() => setPanel("none")}
+          />
+        )}
+        {panel === "signatures" && (
+          <SignaturesPanel
+            docId={doc.id}
+            version={version}
+            onJump={(p) => setPage(p)}
             onClose={() => setPanel("none")}
           />
         )}

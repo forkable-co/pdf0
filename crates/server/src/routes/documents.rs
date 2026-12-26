@@ -43,9 +43,16 @@ fn pdf_or_blank(body: &Bytes) -> Result<(Vec<u8>, i32)> {
         DocCtx::open(body).map_err(|_| AppError::BadRequest("could not parse PDF"))?
     };
     let pages = ctx.page_count();
-    let bytes = ctx
-        .serialize()
-        .map_err(|e| AppError::Internal(anyhow::anyhow!("serialize PDF: {e:?}")))?;
+    // A signed PDF is stored as its original bytes: our normalising serialize does
+    // a full rewrite, which the engine refuses on a signed file because it would
+    // invalidate the signature. The bytes already parsed (doc_open succeeded), so
+    // they are a valid PDF to store as-is — and the signature is preserved.
+    let bytes = if !body.is_empty() && ctx.is_signed() {
+        body.to_vec()
+    } else {
+        ctx.serialize()
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("serialize PDF: {e:?}")))?
+    };
     Ok((bytes, pages))
 }
 
