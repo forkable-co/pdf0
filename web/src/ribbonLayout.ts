@@ -54,7 +54,7 @@ export type RibbonItem =
     }
   | { kind: "dialog"; label: string; icon: string; big?: boolean; dialog: DialogKind }
   | { kind: "mode"; label: string; icon: string; big?: boolean; mode: ToolMode }
-  | { kind: "action"; label: string; icon: string; big?: boolean; action: "import" | "info" | "share" | "find" | "tools" | "bookmarks" | "comments" | "forms" }
+  | { kind: "action"; label: string; icon: string; big?: boolean; action: "import" | "info" | "share" | "find" | "tools" | "bookmarks" | "comments" | "forms" | "compare" }
   | {
       kind: "download";
       label: string;
@@ -164,6 +164,10 @@ export const RIBBON: RibbonTab[] = [
       {
         name: "Markup",
         items: [{ kind: "action", label: "Comments", icon: "comment", big: true, action: "comments" }],
+      },
+      {
+        name: "Revisions",
+        items: [{ kind: "action", label: "Compare", icon: "compare", big: true, action: "compare" }],
       },
       {
         name: "Redact",

@@ -57,6 +57,8 @@ export const ICONS: Record<string, string> = {
   pageLast: wrap('<path d="M6 5l7 7-7 7"/><path d="M17 5v14"/>'),
   pointer: wrap('<path d="M5 3l6 16 2.3-6.7L20 10 5 3z"/>'),
   close: wrap('<path d="M6 6l12 12M18 6L6 18"/>'),
+  check: wrap('<path d="M5 12l5 5L20 7"/>'),
+  compare: wrap('<rect x="3" y="4" width="8" height="16" rx="1"/><rect x="13" y="4" width="8" height="16" rx="1"/><path d="M12 2v20"/>'),
   doc: wrap('<path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/>'),
 };
 

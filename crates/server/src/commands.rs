@@ -44,6 +44,10 @@ struct Inner {
 
 /// The stored-file name inside the confinement root for the working document.
 const WORKING: &str = "doc.pdf";
+/// The stored-file name for the older revision opened alongside it for a compare.
+const OTHER: &str = "other.pdf";
+/// Where the marked-up compare result is saved inside the confinement root.
+const COMPARED: &str = "compared.pdf";
 
 impl DocCtx {
     /// Open stored PDF bytes into a fresh confinement root.
@@ -176,6 +180,46 @@ impl DocCtx {
     /// Serialise the current PDF bytes (write-behind after an edit).
     pub fn serialize(&self) -> Result<Vec<u8>, CommandError> {
         self.export(pdf0_doc::format::DEFAULT_FORMAT)
+    }
+
+    /// Compare this (newer) document against `other` (the older revision): mark
+    /// every difference into this document as a comment (`doc_compare_mark`) and
+    /// return the marked PDF bytes together with the engine's change summary
+    /// (`doc_compare` — counts and each change's text/pages).
+    ///
+    /// The older side is spilled into the *same* confinement root and opened as a
+    /// second engine document, so `doc_compare`'s `other` argument takes it by its
+    /// open-document handle (an integer, not a path): pdf0 never un-confines a
+    /// filesystem path (ADR 0002). Request-scoped, like the rest of [`DocCtx`];
+    /// both open documents are dropped with the context.
+    pub fn compare_into(&self, other: &[u8]) -> Result<(Vec<u8>, Value), CommandError> {
+        let mut g = self.lock()?;
+        let new = g.doc;
+        std::fs::write(g._root.path().join(OTHER), other)
+            .map_err(|e| CommandError::Failed(format!("spill other: {e}")))?;
+        let opened = call_json(&mut g.automation, "doc_open", &json!({ "path": OTHER }))
+            .map_err(CommandError::Failed)?;
+        let old = doc_id(&opened)
+            .ok_or_else(|| CommandError::Failed("doc_open (other) returned no document id".into()))?;
+
+        // The change summary (a read): identical, counts, and each change.
+        let mut summary = call_json(&mut g.automation, "doc_compare", &json!({ "doc": new, "other": old }))
+            .map_err(CommandError::Failed)?;
+        // Mark the differences into the newer document as review comments, and
+        // fold the number of comments drawn into the summary.
+        let marked = call_json(&mut g.automation, "doc_compare_mark", &json!({ "doc": new, "other": old }))
+            .map_err(CommandError::Failed)?;
+        if let (Value::Object(s), Some(c)) = (&mut summary, marked.get("comments")) {
+            s.insert("comments".into(), c.clone());
+        }
+
+        // Save the marked newer document and read its bytes back (as `export`).
+        call_json(&mut g.automation, "doc_save", &json!({ "doc": new, "path": COMPARED, "full": true }))
+            .map_err(CommandError::Failed)?;
+        let path = g._root.path().join(COMPARED);
+        let bytes = std::fs::read(&path)
+            .map_err(|e| CommandError::Failed(format!("read compared: {e}")))?;
+        Ok((bytes, summary))
     }
 }
 
@@ -550,6 +594,22 @@ mod tests {
         let bytes = ctx.serialize().expect("serialize pdf");
         assert!(bytes.starts_with(b"%PDF"), "blank export is a PDF document");
         assert!(ctx.page_count() >= 1, "a blank PDF has at least one page");
+    }
+
+    #[tokio::test]
+    async fn compare_into_marks_differences_and_returns_a_pdf() {
+        // Comparing a document against an identical copy finds no changes, draws
+        // no comments, and still yields a valid marked-up PDF.
+        let base = DocCtx::new_blank().expect("blank").serialize().expect("serialize");
+        let ctx = DocCtx::open(&base).expect("open newer");
+        let (bytes, summary) = ctx.compare_into(&base).expect("compare runs");
+        assert!(bytes.starts_with(b"%PDF"), "the compare result is a PDF");
+        assert!(DocCtx::open(&bytes).is_ok(), "the result re-opens as a document");
+        assert_eq!(summary["identical"].as_bool(), Some(true), "identical copies compare equal");
+        assert_eq!(summary["replaced"].as_u64(), Some(0));
+        assert_eq!(summary["inserted"].as_u64(), Some(0));
+        assert_eq!(summary["deleted"].as_u64(), Some(0));
+        assert_eq!(summary["comments"].as_u64(), Some(0), "no differences, no comments drawn");
     }
 
     #[tokio::test]

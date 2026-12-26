@@ -217,3 +217,34 @@ export function pageImageUrl(id: string, page: number, dpi: number, version: num
 export function downloadUrl(id: string, format?: string): string {
   return `/v1/documents/${id}/download${format ? `?format=${encodeURIComponent(format)}` : ""}`;
 }
+
+/** The stored result of a Compare: a new document (the newer revision with every
+ *  difference marked as a review comment) plus the engine's change summary. */
+export type CompareResult =
+  paths["/v1/documents/{id}/compare"]["post"]["responses"]["200"]["content"]["application/json"];
+
+/** Compare `id` (the newer revision) against another stored document `otherId`
+ *  (the older one), storing the marked-up result as a new document. Mirrors
+ *  word0's Compare. */
+export async function compareWith(id: string, otherId: string, title?: string): Promise<CompareResult> {
+  const { data, error, response } = await api.POST("/v1/documents/{id}/compare", {
+    params: { path: { id } },
+    body: { other_id: otherId, ...(title ? { title } : {}) },
+  });
+  if (error || !data) {
+    throw new CommandFailed("Could not compare the documents.", response?.status ?? 0);
+  }
+  return data;
+}
+
+/** Like {@link compareWith}, but the older revision is uploaded PDF bytes. */
+export async function compareUpload(id: string, file: File, title?: string): Promise<CompareResult> {
+  const buf = await file.arrayBuffer();
+  const res = await fetch(`/v1/documents/${id}/compare/upload${title ? `?title=${encodeURIComponent(title)}` : ""}`, {
+    method: "POST",
+    headers: { "content-type": "application/pdf" },
+    body: buf,
+  });
+  if (!res.ok) throw new CommandFailed("Could not compare against the uploaded file.", res.status);
+  return (await res.json()) as CompareResult;
+}
