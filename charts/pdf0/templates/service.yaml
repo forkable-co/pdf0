@@ -13,3 +13,6 @@ spec:
       name: http
   selector:
     {{- include "pdf0.selectorLabels" . | nindent 4 }}
+    # Select only the app pods, not the bundled Postgres pod (which shares the
+    # name/instance selector labels but carries component: postgresql).
+    app.kubernetes.io/component: server
