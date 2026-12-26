@@ -140,6 +140,175 @@ pub async fn import(
     Ok(Json(CreatedDocument { id, title, pages, byte_len: bytes.len(), version: 1 }))
 }
 
+/// `POST /v1/documents/{id}/compare` body — compare the document at `{id}` (the
+/// newer revision) against another stored document (the older one), chosen from
+/// the tenant's list. The caller must be able to `view` both.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct CompareReq {
+    /// The older revision to compare against, by id.
+    other_id: Uuid,
+    /// Title for the result document (default: `"Compare: <newer title>"`).
+    title: Option<String>,
+}
+
+/// `POST /v1/documents/{id}/compare/upload` query — options for the upload
+/// variant, whose body carries the older revision's PDF bytes directly.
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct CompareUploadQuery {
+    title: Option<String>,
+}
+
+/// The stored result of a Compare: a new PDF — the newer document with every
+/// difference marked as a review comment — owned by the caller, plus the
+/// engine's change summary.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct CompareResult {
+    /// The result document's id.
+    id: Uuid,
+    title: String,
+    /// The result's page count.
+    pages: i32,
+    byte_len: usize,
+    /// Optimistic-concurrency token; a freshly created document is at version 1.
+    version: i64,
+    /// The two revisions have identical text.
+    identical: bool,
+    /// Replaced / inserted / deleted runs of text.
+    replaced: u64,
+    inserted: u64,
+    deleted: u64,
+    /// Word counts of the older and newer side.
+    old_words: u64,
+    new_words: u64,
+    /// How many review comments were drawn into the result.
+    comments: u64,
+}
+
+/// Build a [`CompareResult`] from the stored result id and the engine summary.
+fn compare_result(id: Uuid, title: String, pages: i32, byte_len: usize, summary: &Value) -> CompareResult {
+    let n = |k: &str| summary.get(k).and_then(Value::as_u64).unwrap_or(0);
+    CompareResult {
+        id,
+        title,
+        pages,
+        byte_len,
+        version: 1,
+        identical: summary.get("identical").and_then(Value::as_bool).unwrap_or(false),
+        replaced: n("replaced"),
+        inserted: n("inserted"),
+        deleted: n("deleted"),
+        old_words: n("old_words"),
+        new_words: n("new_words"),
+        comments: n("comments"),
+    }
+}
+
+/// `POST /v1/documents/{id}/compare` — compare `{id}` (newer) against another
+/// stored document (older) and store the marked-up result as a new document.
+/// Mirrors word0's Compare: the result is a new document owned by the caller,
+/// with the revised side picked from the tenant's list.
+#[utoipa::path(
+    post, path = "/v1/documents/{id}/compare", tag = "documents",
+    params(("id" = Uuid, Path, description = "The newer document's id")),
+    request_body = CompareReq,
+    responses(
+        (status = 200, description = "Result stored; caller is owner", body = CompareResult),
+        (status = 400, description = "A document is not a parseable PDF"),
+        (status = 404, description = "The newer or older document is not viewable by the caller"),
+        (status = 401, description = "No active session"),
+    ),
+)]
+pub async fn compare(
+    State(st): State<AppState>,
+    session: tower_sessions::Session,
+    Path(id): Path<Uuid>,
+    Json(req): Json<CompareReq>,
+) -> Result<Json<CompareResult>> {
+    let user = require_user(&session).await?;
+    let (new_title, new_bytes, old_bytes) = {
+        let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
+        let engine = authz::engine_for(&st.authz, &mut tx, user.tenant_id).await?;
+        for did in [id, req.other_id] {
+            let obj = ObjectRef::new(authz::DOCUMENT, did);
+            if !engine.check(user.tenant_id, user.user_id, authz::VIEW, &obj) {
+                return Err(AppError::NotFound);
+            }
+        }
+        tx.commit().await?;
+        let newer = st.store.read(user.tenant_id, id).await?.ok_or(AppError::NotFound)?;
+        let older = st.store.read(user.tenant_id, req.other_id).await?.ok_or(AppError::NotFound)?;
+        (newer.title, newer.bytes, older.bytes)
+    };
+    let (bytes, pages, summary) = run_compare(&st, new_bytes, old_bytes).await?;
+    let title = req.title.unwrap_or_else(|| format!("Compare: {new_title}"));
+    let byte_len = bytes.len();
+    let new_id = insert_owned(&st, &user, &title, &bytes, pages).await?;
+    Ok(Json(compare_result(new_id, title, pages, byte_len, &summary)))
+}
+
+/// `POST /v1/documents/{id}/compare/upload` — like [`compare`], but the older
+/// revision is uploaded PDF bytes in the request body; options come from the
+/// query string.
+#[utoipa::path(
+    post, path = "/v1/documents/{id}/compare/upload", tag = "documents",
+    params(("id" = Uuid, Path, description = "The newer document's id"), CompareUploadQuery),
+    request_body(content = Vec<u8>, description = "Raw PDF bytes of the older revision", content_type = "application/pdf"),
+    responses(
+        (status = 200, description = "Result stored; caller is owner", body = CompareResult),
+        (status = 400, description = "A document is not a parseable PDF"),
+        (status = 404, description = "The newer document is not viewable by the caller"),
+        (status = 401, description = "No active session"),
+    ),
+)]
+pub async fn compare_upload(
+    State(st): State<AppState>,
+    session: tower_sessions::Session,
+    Path(id): Path<Uuid>,
+    Query(q): Query<CompareUploadQuery>,
+    body: Bytes,
+) -> Result<Json<CompareResult>> {
+    let user = require_user(&session).await?;
+    if body.is_empty() {
+        return Err(AppError::BadRequest("compare upload requires a PDF body"));
+    }
+    let (new_title, new_bytes) = {
+        let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
+        let engine = authz::engine_for(&st.authz, &mut tx, user.tenant_id).await?;
+        let obj = ObjectRef::new(authz::DOCUMENT, id);
+        if !engine.check(user.tenant_id, user.user_id, authz::VIEW, &obj) {
+            return Err(AppError::NotFound);
+        }
+        tx.commit().await?;
+        let newer = st.store.read(user.tenant_id, id).await?.ok_or(AppError::NotFound)?;
+        (newer.title, newer.bytes)
+    };
+    let (bytes, pages, summary) = run_compare(&st, new_bytes, body.to_vec()).await?;
+    let title = q.title.unwrap_or_else(|| format!("Compare: {new_title}"));
+    let byte_len = bytes.len();
+    let new_id = insert_owned(&st, &user, &title, &bytes, pages).await?;
+    Ok(Json(compare_result(new_id, title, pages, byte_len, &summary)))
+}
+
+/// Run the CPU-bound compare off the async workers (on the render pool): open the
+/// newer side, mark the older side's differences into it, and return the result
+/// PDF bytes, its page count and the engine's change summary.
+async fn run_compare(
+    st: &AppState,
+    newer: Vec<u8>,
+    older: Vec<u8>,
+) -> Result<(Vec<u8>, i32, Value)> {
+    st.render_pool
+        .run(move || {
+            let ctx = DocCtx::open(&newer).map_err(|e| format!("open newer: {e}"))?;
+            let (bytes, summary) = ctx.compare_into(&older).map_err(|e| format!("{e:?}"))?;
+            let pages = ctx.page_count();
+            Ok::<_, String>((bytes, pages, summary))
+        })
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("compare pool: {e}")))?
+        .map_err(|_| AppError::BadRequest("could not compare the documents (both must be parseable PDFs)"))
+}
+
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct DocumentSummary {
     id: Uuid,

@@ -879,6 +879,101 @@ body {
   border-top: 1px solid var(--line);
 }
 
+/* ── Compare panel ───────────────────────────────────────────────────────── */
+.cmp {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cmp-intro {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted, #566879);
+}
+.cmp-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cmp-file span {
+  font-size: 0.84rem;
+  color: var(--muted, #566879);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmp-error {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--accent, #c1272d);
+}
+.cmp-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cmp-same {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ink, #0f1f2e);
+}
+.cmp-same svg {
+  width: 18px;
+  height: 18px;
+  color: var(--accent, #c1272d);
+}
+.cmp-count {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.cmp-stats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.86rem;
+}
+.cmp-stats li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cmp-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.cmp-ins {
+  background: #2e8b57;
+}
+.cmp-del {
+  background: var(--accent, #c1272d);
+}
+.cmp-rep {
+  background: #2f6fb0;
+}
+.cmp-words {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted, #566879);
+}
+.cmp-saved {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted, #566879);
+}
+.cmp-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 /* ── Signatures panel ────────────────────────────────────────────────────── */
 .sig-error {
   margin: 0 0 8px;

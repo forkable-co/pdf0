@@ -31,6 +31,7 @@ import { ToolExplorer } from "./ToolExplorer";
 import { BookmarksPanel } from "./BookmarksPanel";
 import { CommentsPanel } from "./CommentsPanel";
 import { FormsPanel } from "./FormsPanel";
+import { ComparePanel } from "./ComparePanel";
 import { SignaturesPanel } from "./SignaturesPanel";
 import type { RibbonItem, ToolMode } from "./ribbonLayout";
 
@@ -187,7 +188,16 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
         onSignOut={signOut}
       />
       {openDoc ? (
-        <Editor key={openDoc.id} doc={openDoc} onBack={() => setOpenId(null)} onChanged={refresh} />
+        <Editor
+          key={openDoc.id}
+          doc={openDoc}
+          onBack={() => setOpenId(null)}
+          onChanged={refresh}
+          onOpenDoc={async (id) => {
+            await refresh();
+            setOpenId(id);
+          }}
+        />
       ) : (
         <Library docs={docs} onOpen={setOpenId} onRefresh={refresh} />
       )}
@@ -262,7 +272,7 @@ function Library({
 
 type Toast = { text: string; tone: "ok" | "warn" } | null;
 
-function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () => void; onChanged: () => void }) {
+function Editor({ doc, onBack, onChanged, onOpenDoc }: { doc: DocumentSummary; onBack: () => void; onChanged: () => void; onOpenDoc: (id: string) => void }) {
   const [version, setVersion] = useState(doc.version);
   const [pageCount, setPageCount] = useState(doc.page_count);
   const [page, setPage] = useState(1);
@@ -271,7 +281,7 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
   const [tab, setTab] = useState("Home");
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools" | "bookmarks" | "comments" | "forms" | "signatures">("none");
+  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools" | "bookmarks" | "comments" | "forms" | "compare" | "signatures">("none");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -409,6 +419,7 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
           else if (item.action === "bookmarks") setPanel((p) => (p === "bookmarks" ? "none" : "bookmarks"));
           else if (item.action === "comments") setPanel((p) => (p === "comments" ? "none" : "comments"));
           else if (item.action === "forms") setPanel((p) => (p === "forms" ? "none" : "forms"));
+          else if (item.action === "compare") setPanel((p) => (p === "compare" ? "none" : "compare"));
           else if (item.action === "signatures") setPanel((p) => (p === "signatures" ? "none" : "signatures"));
           break;
       }
@@ -529,6 +540,14 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
               refreshPages();
               onChanged();
             }}
+          />
+        )}
+        {panel === "compare" && (
+          <ComparePanel
+            docId={doc.id}
+            docTitle={doc.title}
+            onOpenDoc={onOpenDoc}
+            onClose={() => setPanel("none")}
           />
         )}
         {panel === "signatures" && (
