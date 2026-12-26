@@ -250,6 +250,39 @@ fn value_is_fs_path(v: &Value) -> bool {
     }
 }
 
+/// Whether a tool's schema *requires* a filesystem path, so it cannot run through
+/// `engine.execute` (which has no disk). Distinct from [`has_path_arg`], which
+/// inspects a concrete call: this inspects the advertised schema to decide whether
+/// the tool is offerable at all. A required path key whose schema is string-typed
+/// (or a list / batch of strings) needs a file; an optional one does not (the UI
+/// omits it), and a structural integer `path` does not.
+fn tool_needs_file(schema: &Value) -> bool {
+    let Some(props) = schema.get("properties").and_then(Value::as_object) else { return false };
+    let Some(required) = schema.get("required").and_then(Value::as_array) else { return false };
+    required
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|k| PATH_KEYS.contains(k))
+        .any(|k| props.get(k).is_some_and(prop_is_fs_path))
+}
+
+/// Whether a property *schema* describes a filesystem path: a string, a list of
+/// strings, or a list of batch entries that themselves carry a path string.
+fn prop_is_fs_path(prop: &Value) -> bool {
+    match prop.get("type").and_then(Value::as_str) {
+        Some("string") => true,
+        Some("array") => prop.get("items").is_some_and(|it| match it.get("type").and_then(Value::as_str) {
+            Some("string") => true,
+            Some("object") => it
+                .get("properties")
+                .and_then(Value::as_object)
+                .is_some_and(|p| PATH_KEYS.iter().any(|k| p.get(*k).is_some_and(prop_is_fs_path))),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
 /// Whether the engine marks a tool read-only (from `tools()` metadata).
 fn is_read_only(name: &str) -> bool {
     pdfcraft_automation::tools()
@@ -309,6 +342,8 @@ fn doc_id(v: &Value) -> Option<u64> {
 pub fn registry() -> Registry<DocCtx> {
     let mut r = Registry::new();
     r.register(std::sync::Arc::new(EngineCommands));
+    r.register(std::sync::Arc::new(EngineCatalogue));
+    r.register(std::sync::Arc::new(EngineRead));
     r.register(std::sync::Arc::new(EngineExecute));
     r.register(std::sync::Arc::new(DocumentInspect));
     r.register(std::sync::Arc::new(DocumentText));
@@ -348,6 +383,44 @@ impl Command<DocCtx> for EngineCommands {
     }
 }
 
+/// `engine.catalogue` — the engine's tool catalogue the web client can actually
+/// drive: every non-fenced tool with its name, title, description, JSON Schema and
+/// read-only/destructive/needs-file flags. Served straight from
+/// `pdfcraft_automation::tools()` so the UI can never drift from the engine. A
+/// non-writing read; the UI fetches it once and renders a form per tool.
+struct EngineCatalogue;
+
+#[async_trait]
+impl Command<DocCtx> for EngineCatalogue {
+    fn meta(&self) -> CommandMeta {
+        cmd_meta(
+            "engine.catalogue",
+            "The engine's reachable tool catalogue (name, title, description, schema, flags) for the UI.",
+            "{}",
+            false,
+        )
+    }
+
+    async fn run(&self, _ctx: &DocCtx, _params: Value) -> Result<Value, CommandError> {
+        let tools: Vec<Value> = pdfcraft_automation::tools()
+            .into_iter()
+            .filter(|t| !is_fenced(t.name))
+            .map(|t| {
+                json!({
+                    "name": t.name,
+                    "title": t.title,
+                    "description": t.description,
+                    "read_only": t.read_only,
+                    "destructive": t.destructive,
+                    "needs_file": tool_needs_file(&t.input_schema),
+                    "schema": t.input_schema,
+                })
+            })
+            .collect();
+        Ok(json!({ "tools": tools }))
+    }
+}
+
 /// `engine.execute` — run any engine tool by name against the document. The bridge
 /// to the whole catalogue; treated as a write (gated by `edit`). Session/file
 /// tools and filesystem arguments are fenced off (see [`is_fenced`]/[`has_path_arg`]).
@@ -373,6 +446,52 @@ impl Command<DocCtx> for EngineExecute {
         if is_fenced(&command) {
             return Err(CommandError::BadParams(format!(
                 "`{command}` is managed by the server (session/file tool) and not available here"
+            )));
+        }
+        let inner = params.get("params").cloned().filter(|v| !v.is_null()).unwrap_or_else(|| json!({}));
+        if has_path_arg(&inner) {
+            return Err(CommandError::BadParams(
+                "filesystem arguments (path/paths/files/…) are not allowed here".into(),
+            ));
+        }
+        let outcome = ctx.run_tool(&command, inner)?;
+        Ok(outcome.to_json(&command))
+    }
+}
+
+/// `engine.read` — run a **read-only** engine tool by name (an inspection: list
+/// comments, enumerate form fields, extract text, check accessibility, …). Unlike
+/// `engine.execute` this is a non-writing command, so it needs only `view`, never
+/// re-serialises the document, and never bumps the version — reading a document
+/// must not create a new version of it. A tool that is not marked read-only, or is
+/// fenced, is refused, so this can never be a back door around the `edit` gate.
+struct EngineRead;
+
+#[async_trait]
+impl Command<DocCtx> for EngineRead {
+    fn meta(&self) -> CommandMeta {
+        cmd_meta(
+            "engine.read",
+            "Run a read-only PdfCraft engine tool (an inspection) against the document.",
+            "{ command: string, params?: object }",
+            false,
+        )
+    }
+
+    async fn run(&self, ctx: &DocCtx, params: Value) -> Result<Value, CommandError> {
+        let command = params
+            .get("command")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CommandError::BadParams("`command` (string) is required".into()))?
+            .to_string();
+        if is_fenced(&command) {
+            return Err(CommandError::BadParams(format!(
+                "`{command}` is managed by the server (session/file tool) and not available here"
+            )));
+        }
+        if !is_read_only(&command) {
+            return Err(CommandError::BadParams(format!(
+                "`{command}` writes; run it through engine.execute (which requires edit)"
             )));
         }
         let inner = params.get("params").cloned().filter(|v| !v.is_null()).unwrap_or_else(|| json!({}));
@@ -492,6 +611,47 @@ mod tests {
         assert!(!has_path_arg(&json!({ "path": [2, 1] })), "a bookmark tree path");
         assert!(!has_path_arg(&json!({ "paths": true })), "measure_snap.paths flag");
         assert!(!has_path_arg(&json!({ "doc": 1, "page": 2 })), "no path key at all");
+    }
+
+    #[tokio::test]
+    async fn catalogue_lists_reachable_tools_with_schema_and_flags() {
+        let ctx = DocCtx::new_blank().expect("blank");
+        let out = registry().dispatch(&ctx, "engine.catalogue", json!({}), false).await.expect("catalogue");
+        let tools = out["tools"].as_array().expect("tools array");
+        assert!(tools.len() > 100, "a substantial catalogue (got {})", tools.len());
+        // No fenced tool is offered.
+        assert!(!tools.iter().any(|t| t["name"] == "doc_save"), "fenced tools are excluded");
+        // A known in-document tool is present with its schema and flags.
+        let rotate = tools.iter().find(|t| t["name"] == "page_rotate").expect("page_rotate present");
+        assert!(rotate["schema"]["properties"]["degrees"].is_object(), "carries the tool's own schema");
+        assert_eq!(rotate["needs_file"], json!(false), "an in-document tool needs no file");
+        // A file-only tool is flagged needs_file so the UI can defer it honestly.
+        let add_img = tools.iter().find(|t| t["name"] == "page_add_image").expect("page_add_image present");
+        assert_eq!(add_img["needs_file"], json!(true), "a required-path tool is flagged needs_file");
+    }
+
+    #[tokio::test]
+    async fn engine_read_runs_reads_without_edit_and_refuses_writes() {
+        let ctx = DocCtx::open(MINIMAL_PDF).expect("open minimal pdf");
+        let reg = registry();
+        // A read-only tool runs with no edit scope (view is enough) and is non-writing.
+        let out = reg
+            .dispatch(&ctx, "engine.read", json!({ "command": "text_extract" }), false)
+            .await
+            .expect("engine.read runs a read tool without edit");
+        assert_eq!(out["ok"], json!(true), "the read ran: {out}");
+        // A writing tool is refused through engine.read (no back door around edit).
+        let err = reg
+            .dispatch(&ctx, "engine.read", json!({ "command": "page_rotate", "params": { "degrees": 90 } }), false)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CommandError::BadParams(_)), "a write tool is refused via engine.read");
+        // A fenced tool is refused too.
+        let fenced = reg
+            .dispatch(&ctx, "engine.read", json!({ "command": "doc_save" }), false)
+            .await
+            .unwrap_err();
+        assert!(matches!(fenced, CommandError::BadParams(_)), "a fenced tool is refused via engine.read");
     }
 
     #[tokio::test]
