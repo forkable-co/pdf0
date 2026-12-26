@@ -33,6 +33,16 @@ In standards terms: target **PAdES B-LT** (ETSI EN 319 142), not bare B-B.
   embeds certificates + OCSP/CRL evidence for **B-LT**. `TimestampAuthority` is a
   **trait** (the app provides the RFC 3161 client); signing functions take a
   `Document` + a `DigitalId` built from key **bytes** (`pkcs12::open`).
+- **An `ExternalKey` signer seam.** `PrivateKey` can be `External(Arc<dyn
+  ExternalKey>)` — "a key held elsewhere (the macOS Keychain, a token) that signs on
+  request"; `sign()` dispatches the private-key operation to it (`fn sign(alg, msg)
+  -> signature`). So the engine can produce a signature **without ever holding the
+  key** — the hook for an HSM (PKCS#11), a smartcard, or a **remote QTSP** (Cloud
+  Signature Consortium API). This is an exercised path (OS keychains use it), not
+  vestigial.
+- **Broad, standards-grade crypto**: RSA PKCS#1 v1.5 and **RSA-PSS**, ECDSA
+  **P-256/P-384 and Brainpool**, Ed25519; SHA-2 family; constant-time RSA via
+  `aws-lc-rs`. DocMDP certification levels, visible/invisible appearances.
 - **Re-exported as `pdfcraft_engine::sign`** — pdf0 reaches all of this through its
   existing `pdfcraft-engine` dependency; **no new crate** needed.
 - **Trust** (`sign::trust`) is built on the **EU Trusted Lists (eIDAS)**. Adobe's
@@ -51,12 +61,23 @@ In standards terms: target **PAdES B-LT** (ETSI EN 319 142), not bare B-B.
   fetches the chain's revocation evidence (OCSP/CRL over HTTP) and hands it to
   `dss::embed`.
 
-**Hard limit — no qualified signatures (QES).** The engine signs only from a
-software key (`.p12`); there is no PKCS#11 / HSM / remote-QSCD signer. So pdf0 can
-produce **Advanced** electronic signatures (AdES / PAdES B-LT) — authoritative and
-externally verifiable for the overwhelming majority of "share a signed document"
-needs — but **not Qualified** ones (eIDAS QES, legally equal to handwriting), which
-require a QSCD. QES is a separate, larger slice (see Future work).
+**Two real ceilings (neither is "no QES"):**
+- **B-LTA** (an archive timestamp over the DSS, for multi-decade archival) is not
+  implemented — **B-LT** is the top level. B-LT is sufficient for external sharing
+  and durability past certificate expiry; B-LTA matters only for very-long-term
+  archives and can be added later (it reuses `timestamp_document`).
+- The pieces pdf0 must supply itself: an **RFC 3161 TSA client**, **OCSP/CRL
+  fetching** for LTV (the engine embeds evidence but does not fetch it), and — for
+  hardware/qualified — an **`ExternalKey` implementation** for the chosen device or
+  service. These are integrations, not engine changes.
+
+**Qualified (QES) is reachable**, contrary to a common assumption: because of the
+`ExternalKey` seam, the qualified key can live in a QSCD (a local PKCS#11 HSM or a
+**remote QTSP** via the CSC API) while pdfcraft builds the PAdES/CMS and asks the
+device to sign. QES then needs: a qualified certificate, the key in that QSCD, a
+`ExternalKey` impl for it, and (for remote) the QTSP's credential-authorization
+flow. It is a **larger integration** than AdES, but it does **not** require
+replacing the engine.
 
 ## Decision
 
@@ -138,19 +159,32 @@ proven in pdf0 (as ADR 0001 anticipates for the store).
   timestamp/LTV) → not authoritative/durable, and needs the key on disk. Rejected.
 - **Self-signed identities (`sign_id_create`).** No external trust. Internal/testing
   only.
-- **KMS/HSM-held keys (never leave the KMS).** Strongest and the path to QES, but the
-  engine has no remote/PKCS#11 signer, and a mandatory HSM breaks NGO self-host.
-  Rejected as the default; the KMS remains available as the *master-key* `KeyWrapper`.
+- **HSM/QSCD-held signing keys (never leave the device) via `ExternalKey`.** The
+  strongest, and the path to QES — and the engine *does* support it (the signer seam).
+  But a mandatory HSM/QSCD breaks NGO self-host, so it is **not the default**; it is
+  the **opt-in high-assurance / qualified tier** layered on the same `document.sign`
+  command. (Separately, a cloud KMS can also serve as the master-key `KeyWrapper`
+  for software custody.)
 - **Plaintext keys under RLS only.** A DB dump or mis-scoped query leaks private
   keys. Rejected — encryption is required too.
 
-## Future work — Qualified signatures (QES)
+## Future work — Qualified signatures (QES) and B-LTA
 
 eIDAS QES (legal equivalence to a handwritten signature) needs the key in a QSCD
-(HSM / smartcard / remote-QSCD operated by a QTSP) and remote signing. The engine
-would need a remote/PKCS#11 signer (sign the CMS digest via an external device). If
-an org's legal requirement is specifically *qualified*, that is a distinct project
-spanning the engine fork and a QTSP integration — out of scope here.
+and a qualified certificate. The engine already has the signer seam (`ExternalKey`),
+so the work is an **integration tier** on top of the AdES `document.sign` command,
+not an engine rewrite:
+- implement `ExternalKey` for the chosen QSCD — a local **PKCS#11 HSM**, or a
+  **remote QTSP** via the Cloud Signature Consortium (CSC) API (the common EU route,
+  no hardware on-prem);
+- handle the QTSP's user credential-authorization flow (per-signature consent / SAD);
+- provision qualified certs and the qualified TSA.
+
+B-LTA (archive timestamp over the DSS) is a smaller follow-on reusing
+`timestamp_document`, for archives that must outlive the first TSA certificate.
+
+Both are deliberately **out of scope for v1** (which targets AdES / PAdES B-LT) but
+are reachable without leaving pdfcraft.
 
 ## Open decisions (need the operator/team)
 
@@ -165,5 +199,7 @@ spanning the engine fork and a QTSP integration — out of scope here.
    first.)
 5. Trust lists: ship with the EU Trusted Lists loaded by default, plus operator-added
    org roots?
-6. Is **QES** an actual requirement for any target org? If yes, it changes scope
-   materially (see Future work).
+6. Is **QES** an actual requirement for any target org? If yes, add the qualified
+   tier (an `ExternalKey` impl for an HSM or a remote QTSP/CSC provider — reachable
+   without leaving pdfcraft, but a larger integration; see Future work). If AdES
+   suffices, v1 stands alone.
