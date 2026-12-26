@@ -58,21 +58,22 @@ export class CommandFailed extends Error {
 
 type RunResult = { version: number; result: Record<string, unknown> };
 
-/** Run one engine tool against a document via `engine.execute`, with optimistic
- *  concurrency (`expectedVersion` → 409 on a stale write). Resolves to the honest
- *  outcome; rejects (CommandFailed) only on a transport/authorization/conflict
- *  error — a tool the engine *ran but refused* resolves with `ok: false` so the
- *  caller can surface the engine's own message rather than a generic failure. */
-export async function runTool(
+/** POST one server command and normalise the bridge's honest `EngineOutcome`
+ *  envelope (`engine.execute`/`engine.read` wrap the tool's result in
+ *  `{ ok, changed, message, result }`). Rejects (CommandFailed) only on a
+ *  transport/authorization/conflict error; a tool the engine ran but refused
+ *  resolves with `ok: false`. */
+async function postCommand(
   id: string,
+  command: "engine.execute" | "engine.read",
   tool: string,
-  params: Record<string, unknown> = {},
+  params: Record<string, unknown>,
   expectedVersion?: number,
 ): Promise<ToolOutcome> {
   const { data, error, response } = await api.POST("/v1/documents/{id}/commands", {
     params: { path: { id } },
     body: {
-      command: "engine.execute",
+      command,
       // The contract types a command's params as an opaque object
       // (`Record<string, never>`); the real shape is per-command, so we cast.
       params: { command: tool, params } as unknown as Record<string, never>,
@@ -107,6 +108,66 @@ export async function runTool(
   };
 }
 
+/** Run one engine tool against a document via `engine.execute`, with optimistic
+ *  concurrency (`expectedVersion` → 409 on a stale write). Resolves to the honest
+ *  outcome; rejects (CommandFailed) only on a transport/authorization/conflict
+ *  error — a tool the engine *ran but refused* resolves with `ok: false` so the
+ *  caller can surface the engine's own message rather than a generic failure. */
+export function runTool(
+  id: string,
+  tool: string,
+  params: Record<string, unknown> = {},
+  expectedVersion?: number,
+): Promise<ToolOutcome> {
+  return postCommand(id, "engine.execute", tool, params, expectedVersion);
+}
+
+/** Run a read-only engine tool via `engine.read`: never bumps the version and
+ *  needs only `view`. The server refuses a non-read tool here. */
+export function readTool(id: string, tool: string, params: Record<string, unknown> = {}): Promise<ToolOutcome> {
+  return postCommand(id, "engine.read", tool, params);
+}
+
+/** A JSON-Schema node, trimmed to the subset the engine's tool schemas use. */
+export type JsonSchema = {
+  type?: string;
+  properties?: Record<string, JsonSchema>;
+  required?: string[];
+  enum?: (string | number)[];
+  items?: JsonSchema;
+  description?: string;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  minItems?: number;
+  maxItems?: number;
+  minLength?: number;
+  maxLength?: number;
+  default?: unknown;
+};
+
+/** One entry of the engine tool catalogue (`engine.catalogue`). */
+export type EngineTool = {
+  name: string;
+  title: string;
+  description: string;
+  read_only: boolean;
+  destructive: boolean;
+  /** The tool's schema requires a filesystem path, so it can't run in hosted v0. */
+  needs_file: boolean;
+  schema: JsonSchema;
+};
+
+/** The engine's reachable tool catalogue, straight from the server (no drift). */
+export async function catalogue(id: string): Promise<EngineTool[]> {
+  const { data } = await api.POST("/v1/documents/{id}/commands", {
+    params: { path: { id } },
+    body: { command: "engine.catalogue", params: {} },
+  });
+  const body = data as { result?: { tools?: EngineTool[] } } | undefined;
+  return body?.result?.tools ?? [];
+}
+
 /** A trimmed document overview (`document.inspect`): page count + metadata. The
  *  server shapes the engine's `doc_info`; its exact fields are passed through. */
 export type Overview = {
@@ -132,7 +193,7 @@ export async function inspect(id: string): Promise<Overview | null> {
 export type FindMatch = { page: number; text: string; rects: number[][] };
 
 export async function findText(id: string, query: string): Promise<FindMatch[]> {
-  const out = await runTool(id, "text_find", { query, limit: 200 });
+  const out = await readTool(id, "text_find", { query, limit: 200 });
   const r = out.result as { matches?: FindMatch[] } | null;
   // text_find returns `{ matches: [...] }` (or page-keyed entries); normalise to
   // the common shape, tolerating an engine that nests differently.
