@@ -644,3 +644,94 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Bookmarks panel (BookmarksPanel.tsx). */
+.bm-add {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.bm-add-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.bm-add-row > :first-child {
+  flex: 1;
+}
+.bm-error {
+  margin: 4px 0 8px;
+  font-size: 0.82rem;
+  color: var(--accent, #c1272d);
+}
+.bm-tree,
+.bm-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.bm-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+}
+.bm-row:hover {
+  background: var(--surface-2);
+}
+.bm-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 4px;
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+  font: inherit;
+}
+.bm-title:disabled {
+  cursor: default;
+}
+.bm-ic {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.bm-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.86rem;
+}
+.bm-page {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.bm-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  flex-shrink: 0;
+}
+.bm-row:hover .bm-actions {
+  opacity: 1;
+}
+.bm-edit {
+  flex: 1;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 4px;
+}
+.bm-edit > :first-child {
+  flex: 1;
+}
