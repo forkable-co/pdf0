@@ -54,7 +54,7 @@ export type RibbonItem =
     }
   | { kind: "dialog"; label: string; icon: string; big?: boolean; dialog: DialogKind }
   | { kind: "mode"; label: string; icon: string; big?: boolean; mode: ToolMode }
-  | { kind: "action"; label: string; icon: string; big?: boolean; action: "import" | "info" | "share" | "find" | "tools" | "bookmarks" | "comments" | "forms" | "compare" | "signatures" }
+  | { kind: "action"; label: string; icon: string; big?: boolean; action: "import" | "info" | "share" | "find" | "tools" | "bookmarks" | "comments" | "forms" | "compare" | "signatures" | "prepress" }
   | {
       kind: "download";
       label: string;
@@ -172,6 +172,10 @@ export const RIBBON: RibbonTab[] = [
       {
         name: "Signatures",
         items: [{ kind: "action", label: "Signatures", icon: "signature", big: true, action: "signatures" }],
+      },
+      {
+        name: "Prepress",
+        items: [{ kind: "action", label: "Prepress", icon: "prepress", big: true, action: "prepress" }],
       },
       {
         name: "Redact",

@@ -1065,3 +1065,76 @@ body {
   font-size: 0.8rem;
   color: var(--muted, #566879);
 }
+
+/* ── Prepress panel ──────────────────────────────────────────────────────── */
+.pp-error {
+  margin: 0 0 8px;
+  font-size: 0.82rem;
+  color: var(--accent, #c1272d);
+}
+.pp-section {
+  margin-bottom: 16px;
+}
+.pp-section h3 {
+  margin: 0 0 6px;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--faint, #8295a6);
+}
+.pp-report {
+  margin: 0 0 8px;
+  font-size: 0.82rem;
+  color: var(--muted, #566879);
+  white-space: pre-wrap;
+}
+.pp-findings,
+.pp-inks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pp-finding,
+.pp-ink {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+.pp-finding-msg,
+.pp-ink-name {
+  flex: 1;
+  min-width: 0;
+}
+.pp-ink-name {
+  font-weight: 500;
+}
+.pp-ink-pages,
+.pp-jump {
+  font-size: 0.78rem;
+  color: var(--faint, #8295a6);
+}
+.pp-jump {
+  border: 1px solid var(--line, #d9e2ec);
+  background: var(--surface, #fff);
+  border-radius: 6px;
+  padding: 1px 7px;
+  cursor: pointer;
+}
+.pp-jump:hover {
+  border-color: var(--accent, #c1272d);
+  color: var(--accent, #c1272d);
+}
+.pp-note {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: var(--muted, #566879);
+}
+.pp-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
