@@ -28,6 +28,7 @@ import { Icon } from "./Icon";
 import { Ribbon, type RunExtra } from "./Ribbon";
 import { EditDialog, type Cmd, type DialogSpec } from "./dialogs";
 import { ToolExplorer } from "./ToolExplorer";
+import { BookmarksPanel } from "./BookmarksPanel";
 import type { RibbonItem, ToolMode } from "./ribbonLayout";
 
 /** The products this deployment can reach, for the suite launcher. Standalone,
@@ -267,7 +268,7 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
   const [tab, setTab] = useState("Home");
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools">("none");
+  const [panel, setPanel] = useState<"none" | "info" | "find" | "share" | "tools" | "bookmarks">("none");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -402,6 +403,7 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
           else if (item.action === "find") setPanel((p) => (p === "find" ? "none" : "find"));
           else if (item.action === "share") setPanel((p) => (p === "share" ? "none" : "share"));
           else if (item.action === "tools") setPanel((p) => (p === "tools" ? "none" : "tools"));
+          else if (item.action === "bookmarks") setPanel((p) => (p === "bookmarks" ? "none" : "bookmarks"));
           break;
       }
     },
@@ -478,6 +480,20 @@ function Editor({ doc, onBack, onChanged }: { doc: DocumentSummary; onBack: () =
               setVersion(v);
               refreshPages();
               loadOverview();
+              onChanged();
+            }}
+          />
+        )}
+        {panel === "bookmarks" && (
+          <BookmarksPanel
+            docId={doc.id}
+            version={version}
+            currentPage={page}
+            pageCount={pageCount}
+            onJump={(p) => setPage(p)}
+            onClose={() => setPanel("none")}
+            onDidWrite={(v) => {
+              setVersion(v);
               onChanged();
             }}
           />
