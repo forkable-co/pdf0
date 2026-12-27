@@ -1,21 +1,17 @@
 //! Pluggable document backing store (ADR 0001).
 //!
 //! The server operates on document *bytes* through this trait, never on a
-//! concrete store. Today the only implementation is [`pg::PgStore`] — the
-//! Postgres `bytea` rows that hold documents — but the trait is the seam that
-//! cloud and local stores will implement: object storage (S3/Azure/MinIO),
-//! SharePoint/OneDrive (Graph), Google Drive, Nextcloud (WebDAV), or a local file
-//! handed in by the client.
+//! concrete store. It is now backed by the shared content plane
+//! [`zero_docstore`] (0-libs): [`docstore::SharedStore`] maps each pdf0 document
+//! to one content-plane document with a single `pdf` rendition. The content
+//! plane's own blob seam carries the bytes, so object storage (S3/Azure/GCS),
+//! WebDAV or a filesystem are a deployment choice there, not a pdf0 concern.
 //!
 //! Authorization (can this user view it?) is the caller's responsibility, above
-//! the store; the store enforces only tenant isolation (RLS).
-//!
-//! The trait grows `create`/`delete` and is a candidate to move to 0-libs
-//! (`zero-docstore`) so every 0-suite app shares one store seam. `version` is an
-//! `i64` while Postgres is the only store; it becomes an opaque `Rev` when a cloud
-//! store needs to carry an ETag instead.
+//! the store; the store enforces only tenant isolation (RLS). `version` is the
+//! rendition's optimistic-concurrency counter.
 
-pub mod pg;
+pub mod docstore;
 
 use async_trait::async_trait;
 use uuid::Uuid;
@@ -33,12 +29,12 @@ pub struct StoredDoc {
 }
 
 /// New bytes to persist for a document, plus the metadata stored alongside them.
+/// The next version is derived from the `expected` version passed to
+/// [`DocumentStore::write`], so it is not carried here.
 pub struct DocBody<'a> {
     pub bytes: &'a [u8],
     /// Number of pages (a cheap size signal, the PDF analogue of a word count).
     pub page_count: i32,
-    /// The version to store.
-    pub version: i64,
 }
 
 /// Outcome of a guarded [`DocumentStore::write`].

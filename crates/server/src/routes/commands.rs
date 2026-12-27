@@ -150,7 +150,7 @@ pub async fn run_command(
             .write(
                 user.tenant_id,
                 id,
-                DocBody { bytes: &bytes, page_count, version: stored.version + 1 },
+                DocBody { bytes: &bytes, page_count },
                 stored.version,
             )
             .await?

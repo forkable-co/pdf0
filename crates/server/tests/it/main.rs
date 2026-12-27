@@ -45,16 +45,15 @@ async fn new_tenant(pool: &PgPool, label: &str) -> Uuid {
 
 async fn add_document(pool: &PgPool, tenant: Uuid, title: &str) {
     let mut tx = begin_tenant(pool, tenant).await.expect("begin_tenant");
-    sqlx::query(
-        "insert into documents (tenant_id, title, format, byte_len, page_count, bytes) \
-         values ($1, $2, 'pdf', 3, 1, $3)",
-    )
-    .bind(tenant)
-    .bind(title)
-    .bind(&b"abc"[..])
-    .execute(&mut *tx)
-    .await
-    .expect("insert document");
+    // The content-plane `documents` table (zero-docstore) holds identity only;
+    // bytes live in a `pdf` rendition. This test proves documents-table isolation,
+    // so the document row alone suffices.
+    sqlx::query("insert into documents (tenant_id, title) values ($1, $2)")
+        .bind(tenant)
+        .bind(title)
+        .execute(&mut *tx)
+        .await
+        .expect("insert document");
     tx.commit().await.expect("commit");
 }
 
@@ -120,14 +119,10 @@ async fn cannot_write_another_tenants_id() {
     // Scoped to A, try to write a row stamped for B: the policy's USING doubles
     // as the insert WITH CHECK, so this must be rejected.
     let mut tx = begin_tenant(&pool, a).await.expect("begin_tenant");
-    let res = sqlx::query(
-        "insert into documents (tenant_id, title, format, byte_len, page_count, bytes) \
-         values ($1, 'evil', 'pdf', 1, 1, $2)",
-    )
-    .bind(b)
-    .bind(&b"x"[..])
-    .execute(&mut *tx)
-    .await;
+    let res = sqlx::query("insert into documents (tenant_id, title) values ($1, 'evil')")
+        .bind(b)
+        .execute(&mut *tx)
+        .await;
     assert!(res.is_err(), "RLS must reject writing another tenant's id");
 }
 

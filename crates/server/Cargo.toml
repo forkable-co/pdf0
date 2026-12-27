@@ -17,6 +17,7 @@ reqwest.workspace = true
 zero-auth = { workspace = true, features = ["pg"] }
 zero-authz.workspace = true
 zero-command.workspace = true
+zero-docstore.workspace = true
 async-trait.workspace = true
 tower-sessions.workspace = true
 tower-sessions-sqlx-store.workspace = true
