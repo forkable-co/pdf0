@@ -64,18 +64,32 @@ async fn insert_owned(
     bytes: &[u8],
     pages: i32,
 ) -> Result<Uuid> {
+    // Compose the document, its `pdf` rendition and the owner grant in one
+    // transaction, so a created document always has an owner (the content plane's
+    // transaction-accepting methods make this atomic across the shared store and
+    // pdf0's own authz table). The rendition bytes are written to the blob store
+    // first (blob-first), so a rollback leaves no dangling metadata.
+    let meta = serde_json::json!({ "page_count": pages });
     let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
-    let id: Uuid = sqlx::query_scalar(
-        "insert into documents (tenant_id, title, format, byte_len, page_count, bytes) \
-         values ($1, $2, 'pdf', $3, $4, $5) returning id",
-    )
-    .bind(user.tenant_id)
-    .bind(title)
-    .bind(bytes.len() as i32)
-    .bind(pages)
-    .bind(bytes)
-    .fetch_one(&mut *tx)
-    .await?;
+    let id = st
+        .docstore
+        .create_document_in(&mut tx, user.tenant_id, title)
+        .await
+        .map_err(crate::store::docstore::docstore_err)?;
+    st.docstore
+        .insert_rendition_in(
+            &mut tx,
+            user.tenant_id,
+            id,
+            zero_docstore::RenditionWrite {
+                format: crate::store::docstore::PDF,
+                bytes,
+                provenance: &zero_docstore::Provenance::source(),
+                meta: &meta,
+            },
+        )
+        .await
+        .map_err(crate::store::docstore::docstore_err)?;
     authz::grant_user(&mut tx, user.tenant_id, authz::DOCUMENT, id, "owner", user.user_id).await?;
     tx.commit().await?;
     Ok(id)

@@ -63,8 +63,11 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("running migrations")?;
 
+    // The shared content plane (0-libs `zero-docstore`) backs document storage.
+    // Turnkey: metadata and bytes in this same Postgres, under RLS.
+    let docstore = zero_docstore::DocStore::with_pg_blobs(pool.clone());
     let store: std::sync::Arc<dyn store::DocumentStore> =
-        std::sync::Arc::new(store::pg::PgStore::new(pool.clone()));
+        std::sync::Arc::new(store::docstore::SharedStore::new(docstore.clone()));
 
     // Optional id0 client path: when id0's JWKS is configured, pdf0 also accepts
     // id0 bearer tokens. Default: off, password login only.
@@ -98,7 +101,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let sessions = routes::session_layer(&pool, cfg.secure_cookies).await?;
-    let app = routes::router(pool, store, sessions, &cfg.web_dist, id0, ocr_engine);
+    let app = routes::router(pool, store, docstore, sessions, &cfg.web_dist, id0, ocr_engine);
 
     let listener = tokio::net::TcpListener::bind(&cfg.bind_addr)
         .await

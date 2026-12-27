@@ -37,9 +37,13 @@ const AUTHZ_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
-    /// The document backing store (ADR 0001). Today a `PgStore` over `pool`; the
-    /// seam cloud/local stores will implement.
+    /// The document backing store (ADR 0001), now the shared content plane
+    /// adapter over [`zero_docstore`]. Covers the read/edit paths.
     pub store: std::sync::Arc<dyn crate::store::DocumentStore>,
+    /// The content plane itself, for paths that compose a write with the app's own
+    /// writes in one transaction — document creation (document + rendition + owner
+    /// grant, atomic). Read/edit paths use `store`.
+    pub docstore: zero_docstore::DocStore,
     /// Cache of rendered page PNGs, keyed by (document, page, version, scale), so a
     /// page is rasterised once and served to every viewer until the document changes.
     pub render_cache: crate::render_cache::RenderCache,
@@ -88,6 +92,7 @@ pub async fn session_layer(
 pub fn router(
     pool: PgPool,
     store: std::sync::Arc<dyn crate::store::DocumentStore>,
+    docstore: zero_docstore::DocStore,
     sessions: SessionManagerLayer<PostgresStore>,
     web_dist: &str,
     id0: Option<std::sync::Arc<crate::id0::Verifier>>,
@@ -95,6 +100,7 @@ pub fn router(
 ) -> Router {
     let state = AppState {
         store,
+        docstore,
         pool,
         render_cache: crate::render_cache::RenderCache::new(RENDER_CACHE_BYTES),
         render_pool: crate::render_pool::RenderPool::new(crate::render_pool::default_concurrency()),
