@@ -3829,10 +3829,13 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "aws-lc-rs",
  "axum",
+ "base64 0.22.1",
  "jsonwebtoken",
  "pdf0-doc",
  "pdfcraft-automation",
+ "pdfcraft-engine",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -3851,6 +3854,7 @@ dependencies = [
  "zero-command",
  "zero-http",
  "zero-tenant",
+ "zeroize",
 ]
 
 [[package]]

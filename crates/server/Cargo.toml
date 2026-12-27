@@ -21,6 +21,9 @@ async-trait.workspace = true
 tower-sessions.workspace = true
 tower-sessions-sqlx-store.workspace = true
 pdfcraft-automation.workspace = true
+# For cryptographic signing (ADR 0004): the engine re-exports pdfcraft-sign
+# (PAdES signing, PKCS#12, trust) as `pdfcraft_engine::sign`.
+pdfcraft-engine.workspace = true
 pdf0-doc.workspace = true
 tempfile.workspace = true
 axum.workspace = true
@@ -29,6 +32,11 @@ tokio.workspace = true
 # embedded migrations; features union with other crates' sqlx to one 0.9 build.
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "migrate", "macros"] }
 uuid.workspace = true
+# Envelope encryption for secrets at rest (ADR 0004) — AES-256-GCM via aws-lc-rs
+# (the same vetted, constant-time backend the engine's RSA signing uses).
+aws-lc-rs = "1.20"
+zeroize = "1.9"
+base64 = "0.22"
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

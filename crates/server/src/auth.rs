@@ -120,6 +120,11 @@ pub async fn signup(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
+    // Bootstrap the org's first user as the signing-admin (ADR 0004): they may
+    // enrol and manage the org signing identity and grant the role to others. The
+    // signing object is the per-tenant singleton identified by the tenant id.
+    crate::authz::grant_user(&mut tx, tenant_id, crate::authz::SIGNING, tenant_id, "signing-admin", user_id)
+        .await?;
     tx.commit().await?;
 
     let user = CurrentUser { user_id, tenant_id };

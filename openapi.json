@@ -913,6 +913,103 @@
           }
         }
       }
+    },
+    "/v1/signing-identities": {
+      "get": {
+        "tags": [
+          "signing"
+        ],
+        "summary": "`GET /v1/signing-identities` — list the tenant's signing identities (metadata\nonly). Gated on `sign` (a signer or admin may see what they can sign with).",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "The tenant's signing identities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SigningIdentity"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No active session"
+          },
+          "403": {
+            "description": "Caller has no signing role"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "signing"
+        ],
+        "summary": "`POST /v1/signing-identities` — enrol a PKCS#12 (`.p12`/`.pfx`) signing identity.\nBody: the raw `.p12` bytes. Headers: `x-p12-password` (the file's password) and\noptional `x-label`. Gated on `manage` of the signing object.",
+        "operationId": "enrol",
+        "parameters": [
+          {
+            "name": "x-p12-password",
+            "in": "header",
+            "description": "Password for the PKCS#12 file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-label",
+            "in": "header",
+            "description": "A label for this identity",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Raw PKCS#12 (.p12/.pfx) bytes",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Identity enrolled (metadata only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SigningIdentity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Signing not configured, or the file/password is invalid"
+          },
+          "401": {
+            "description": "No active session"
+          },
+          "403": {
+            "description": "Caller is not a signing-admin"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1276,6 +1373,50 @@
           "params": {
             "type": "object",
             "description": "Command parameters; shape depends on the command."
+          }
+        }
+      },
+      "SigningIdentity": {
+        "type": "object",
+        "description": "A stored signing identity, as returned to the UI (metadata only — never the key).",
+        "required": [
+          "id",
+          "label",
+          "subject",
+          "issuer",
+          "self_signed"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "Certificate issuer (the CA; equals the subject when self-signed)."
+          },
+          "label": {
+            "type": "string"
+          },
+          "self_signed": {
+            "type": "boolean",
+            "description": "Self-signed certificates are for internal/testing only — not externally\ntrusted. The UI should flag this."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Certificate subject (who the signature is from)."
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

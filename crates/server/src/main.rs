@@ -23,6 +23,7 @@ mod probe;
 mod render_cache;
 mod render_pool;
 mod routes;
+mod secrets;
 mod store;
 
 use anyhow::Context;
@@ -97,8 +98,23 @@ async fn main() -> anyhow::Result<()> {
         ),
     }
 
+    // Signing-key custody (ADR 0004): the envelope-encryption vault is built from a
+    // base64 master key. Unset → signing is off (enrolment refused), honest state.
+    let signing_vault = match std::env::var("SIGNING_MASTER_KEY").ok().filter(|s| !s.is_empty()) {
+        Some(k) => {
+            let wrapper = secrets::EnvKeyWrapper::from_base64(&k)
+                .context("SIGNING_MASTER_KEY is invalid")?;
+            tracing::info!("signing custody enabled (env master key)");
+            Some(std::sync::Arc::new(secrets::Vault::new(Box::new(wrapper))))
+        }
+        None => {
+            tracing::info!("signing disabled: set SIGNING_MASTER_KEY (base64, 32 bytes) to enable it");
+            None
+        }
+    };
+
     let sessions = routes::session_layer(&pool, cfg.secure_cookies).await?;
-    let app = routes::router(pool, store, sessions, &cfg.web_dist, id0, ocr_engine);
+    let app = routes::router(pool, store, sessions, &cfg.web_dist, id0, ocr_engine, signing_vault);
 
     let listener = tokio::net::TcpListener::bind(&cfg.bind_addr)
         .await
