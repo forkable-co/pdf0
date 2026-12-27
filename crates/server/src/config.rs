@@ -18,6 +18,75 @@ pub struct Config {
     /// `docs/platform-identity-and-shell.md`). Unset (the default) → pdf0 runs its
     /// own password login exactly as before; this is purely additive.
     pub id0: Option<Id0Config>,
+    /// Where rendition bytes live. Default: Postgres (pdf0's original turnkey
+    /// behaviour); set `BLOB_BACKEND` to move bytes out of the database.
+    pub blob: BlobConfig,
+}
+
+/// The blob backend for rendition bytes. Metadata is always Postgres under RLS;
+/// this chooses only where the *bytes* live. Selected by `BLOB_BACKEND`:
+/// `pg` (default) · `fs` · `s3` · `webdav`. The shared content plane's
+/// `OpenDalBlobStore` carries fs/S3/WebDAV; `PgBlobStore` the Postgres path.
+///
+/// NOTE: when several suite apps share one content plane, they MUST all point at
+/// the same backend/bucket, or a rendition written by one is unreadable by another.
+pub enum BlobConfig {
+    /// Bytes in Postgres (`blobs` table, under RLS). Turnkey; bloats the DB at scale.
+    Postgres,
+    /// Local filesystem via OpenDAL `fs` — the turnkey self-host choice.
+    /// `BLOB_FS_ROOT` sets the directory (default `./data/blobs`).
+    Fs { root: String },
+    /// S3-compatible object storage via OpenDAL. Credentials left unset fall back
+    /// to OpenDAL's environment / instance-role chain. `BLOB_S3_*` env vars.
+    S3 {
+        bucket: String,
+        region: Option<String>,
+        endpoint: Option<String>,
+        access_key_id: Option<String>,
+        secret_access_key: Option<String>,
+        root: Option<String>,
+    },
+    /// A WebDAV server via OpenDAL. `BLOB_WEBDAV_*` env vars.
+    WebDav {
+        endpoint: String,
+        username: Option<String>,
+        password: Option<String>,
+        root: Option<String>,
+    },
+}
+
+impl BlobConfig {
+    fn from_env() -> anyhow::Result<Self> {
+        fn opt(k: &str) -> Option<String> {
+            std::env::var(k).ok().filter(|s| !s.is_empty())
+        }
+        Ok(match opt("BLOB_BACKEND").as_deref() {
+            None | Some("pg") | Some("postgres") => BlobConfig::Postgres,
+            Some("fs") => BlobConfig::Fs {
+                root: opt("BLOB_FS_ROOT").unwrap_or_else(|| "./data/blobs".to_string()),
+            },
+            Some("s3") => BlobConfig::S3 {
+                bucket: opt("BLOB_S3_BUCKET")
+                    .ok_or_else(|| anyhow::anyhow!("BLOB_BACKEND=s3 requires BLOB_S3_BUCKET"))?,
+                region: opt("BLOB_S3_REGION"),
+                endpoint: opt("BLOB_S3_ENDPOINT"),
+                access_key_id: opt("BLOB_S3_ACCESS_KEY_ID"),
+                secret_access_key: opt("BLOB_S3_SECRET_ACCESS_KEY"),
+                root: opt("BLOB_S3_ROOT"),
+            },
+            Some("webdav") => BlobConfig::WebDav {
+                endpoint: opt("BLOB_WEBDAV_ENDPOINT").ok_or_else(|| {
+                    anyhow::anyhow!("BLOB_BACKEND=webdav requires BLOB_WEBDAV_ENDPOINT")
+                })?,
+                username: opt("BLOB_WEBDAV_USERNAME"),
+                password: opt("BLOB_WEBDAV_PASSWORD"),
+                root: opt("BLOB_WEBDAV_ROOT"),
+            },
+            Some(other) => {
+                anyhow::bail!("unknown BLOB_BACKEND {other:?} (expected pg|fs|s3|webdav)")
+            }
+        })
+    }
 }
 // OCR engine selection is read from the engine at startup, not from config: the
 // image bundles tesseract (Apache-2.0), and an operator may add the in-process
@@ -55,6 +124,7 @@ impl Config {
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),
             web_dist: std::env::var("WEB_DIST").unwrap_or_else(|_| "web/dist".to_string()),
+            blob: BlobConfig::from_env()?,
             id0: {
                 let jwks_json = std::env::var("ID0_JWKS_JSON").ok().filter(|s| !s.is_empty());
                 let jwks_url = std::env::var("ID0_JWKS_URL").ok().filter(|s| !s.is_empty());
