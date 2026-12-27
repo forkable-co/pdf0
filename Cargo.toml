@@ -21,6 +21,9 @@ zero-auth = { git = "https://github.com/forkable-co/0-libs", rev = "1984c1f26f06
 zero-authz = { git = "https://github.com/forkable-co/0-libs", rev = "1984c1f26f06d26b659e6d702a7eefe82585cdb3" }
 zero-command = { git = "https://github.com/forkable-co/0-libs", rev = "1984c1f26f06d26b659e6d702a7eefe82585cdb3" }
 zero-docstore = { git = "https://github.com/forkable-co/0-libs", rev = "1984c1f26f06d26b659e6d702a7eefe82585cdb3" }
+# Blob backends for the content plane (fs self-host default; S3/WebDAV for scale).
+# Kept compatible with zero-docstore's opendal so the `Operator` type unifies.
+opendal = { version = "0.60", features = ["services-fs", "services-s3", "services-webdav"] }
 
 # --- PdfCraft engine (byte-oriented PDF model + render + edit, driven server-side)
 # Forked into forkable-co/pdfcraft (from storytold/pdfcraft, MIT/Apache-2.0) and
