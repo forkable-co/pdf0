@@ -379,6 +379,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/signing-identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /v1/signing-identities` — list the tenant's signing identities (metadata
+         *     only). Gated on `sign` (a signer or admin may see what they can sign with).
+         */
+        get: operations["list"];
+        put?: never;
+        /**
+         * `POST /v1/signing-identities` — enrol a PKCS#12 (`.p12`/`.pfx`) signing identity.
+         *     Body: the raw `.p12` bytes. Headers: `x-p12-password` (the file's password) and
+         *     optional `x-label`. Gated on `manage` of the signing object.
+         */
+        post: operations["enrol"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -549,6 +574,23 @@ export interface components {
             expected_version?: number | null;
             /** @description Command parameters; shape depends on the command. */
             params?: Record<string, never>;
+        };
+        /** @description A stored signing identity, as returned to the UI (metadata only — never the key). */
+        SigningIdentity: {
+            /** Format: uuid */
+            id: string;
+            /** @description Certificate issuer (the CA; equals the subject when self-signed). */
+            issuer: string;
+            label: string;
+            /**
+             * @description Self-signed certificates are for internal/testing only — not externally
+             *     trusted. The UI should flag this.
+             */
+            self_signed: boolean;
+            /** @description Certificate subject (who the signature is from). */
+            subject: string;
+            valid_from?: string | null;
+            valid_to?: string | null;
         };
         SignupReq: {
             display_name: string;
@@ -1334,6 +1376,91 @@ export interface operations {
             };
             /** @description Document not viewable */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant's signing identities */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningIdentity"][];
+                };
+            };
+            /** @description No active session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Caller has no signing role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    enrol: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Password for the PKCS#12 file */
+                "x-p12-password": string;
+                /** @description A label for this identity */
+                "x-label"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Raw PKCS#12 (.p12/.pfx) bytes */
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            /** @description Identity enrolled (metadata only) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningIdentity"];
+                };
+            };
+            /** @description Signing not configured, or the file/password is invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No active session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Caller is not a signing-admin */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

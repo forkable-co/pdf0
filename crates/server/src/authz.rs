@@ -26,11 +26,16 @@ pub type PdfEngine = Engine<MemStore, PdfPolicy>;
 /// Object types in pdf0's authz graph.
 pub const DOCUMENT: &str = "document";
 pub const FOLDER: &str = "folder";
+/// The per-tenant signing capability (ADR 0004). A singleton object per tenant,
+/// identified by the tenant's id, gating who may manage/use the org signing key.
+pub const SIGNING: &str = "signing";
 
 /// Permissions.
 pub const VIEW: &str = "view";
 pub const EDIT: &str = "edit";
 pub const MANAGE: &str = "manage";
+/// May use a signing identity to sign a document (on the `signing` object).
+pub const SIGN: &str = "sign";
 
 /// The inheritance edge: a document/folder `parent@folder`.
 pub const PARENT: &str = "parent";
@@ -51,6 +56,10 @@ impl Policy for PdfPolicy {
             }
             (DOCUMENT, EDIT) | (FOLDER, EDIT) => Rule::new(&["owner", "editor"], &[(PARENT, EDIT)]),
             (DOCUMENT, MANAGE) | (FOLDER, MANAGE) => Rule::new(&["owner"], &[(PARENT, MANAGE)]),
+            // The signing capability: a `signing-admin` enrols/replaces the org
+            // signing identity and may also sign; a `signer` may only sign with it.
+            (SIGNING, MANAGE) => Rule::new(&["signing-admin"], &[]),
+            (SIGNING, SIGN) => Rule::new(&["signing-admin", "signer"], &[]),
             _ => Rule::deny(),
         }
     }
@@ -267,6 +276,28 @@ mod tests {
             !engine.check(tenant, editor, MANAGE, &doc),
             "editor cannot share"
         );
+    }
+
+    // The signing gate: a signing-admin may manage and sign; a signer may only
+    // sign; a stranger can do neither. (ADR 0004.)
+    #[test]
+    fn signing_admin_manages_signer_only_signs() {
+        let tenant = Uuid::new_v4();
+        let admin = Uuid::new_v4();
+        let signer = Uuid::new_v4();
+        let stranger = Uuid::new_v4();
+        let signing = ObjectRef::new(SIGNING, tenant); // per-tenant singleton (id = tenant)
+        let store = MemStore::with(vec![
+            Tuple::user(tenant, signing.clone(), "signing-admin", admin),
+            Tuple::user(tenant, signing.clone(), "signer", signer),
+        ]);
+        let engine = Engine::new(store, PdfPolicy);
+
+        assert!(engine.check(tenant, admin, MANAGE, &signing), "admin manages");
+        assert!(engine.check(tenant, admin, SIGN, &signing), "admin may sign");
+        assert!(engine.check(tenant, signer, SIGN, &signing), "signer may sign");
+        assert!(!engine.check(tenant, signer, MANAGE, &signing), "signer cannot manage");
+        assert!(!engine.check(tenant, stranger, SIGN, &signing), "stranger cannot sign");
     }
 
     fn empty_engine() -> Arc<PdfEngine> {

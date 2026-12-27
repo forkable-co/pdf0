@@ -10,6 +10,7 @@ pub(crate) mod commands;
 pub(crate) mod convert;
 pub(crate) mod documents;
 pub(crate) mod pages;
+pub(crate) mod signing;
 
 use anyhow::Context;
 use axum::Router;
@@ -56,6 +57,10 @@ pub struct AppState {
     /// when OCR is unavailable. Reported by `/v1/capabilities` so the UI offers OCR
     /// only when it works and names the right engine on `ocr_recognize`.
     pub ocr_engine: Option<String>,
+    /// The envelope-encryption vault for signing keys (ADR 0004), built from the
+    /// deployment master key. `None` when `SIGNING_MASTER_KEY` is unset → signing is
+    /// off and enrolment is refused (honest state).
+    pub signing_vault: Option<std::sync::Arc<crate::secrets::Vault>>,
 }
 
 /// Build the session-manager layer over a Postgres-backed store.
@@ -92,6 +97,7 @@ pub fn router(
     web_dist: &str,
     id0: Option<std::sync::Arc<crate::id0::Verifier>>,
     ocr_engine: Option<String>,
+    signing_vault: Option<std::sync::Arc<crate::secrets::Vault>>,
 ) -> Router {
     let state = AppState {
         store,
@@ -101,6 +107,7 @@ pub fn router(
         authz: crate::authz::AuthzCache::new(AUTHZ_CACHE_TTL),
         id0,
         ocr_engine,
+        signing_vault,
     };
 
     // The built SPA under /app: real files in /app/assets/* are served from disk;
@@ -137,6 +144,7 @@ pub fn router(
         .route("/v1/convert", post(convert::convert))
         .route("/v1/openapi.json", get(crate::openapi::openapi_json))
         .route("/v1/capabilities", get(capabilities::capabilities))
+        .route("/v1/signing-identities", post(signing::enrol).get(signing::list))
         .route("/v1/documents", post(documents::create).get(documents::list))
         .route("/v1/documents/import", post(documents::import))
         .route("/v1/documents/{id}", get(documents::get_one))
