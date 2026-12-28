@@ -176,8 +176,10 @@ pub fn router(
         )
         .route("/v1/commands", get(commands::list_commands))
         .route("/v1/documents/{id}/commands", post(commands::run_command))
-        // Cross-app content plane: render a file0-stored document to a `pdf`
-        // rendition written back onto the same file0 document (doc.render).
+        // Cross-app content plane: the shared file0 library, and rendering a
+        // file0-stored document to a `pdf` rendition written back onto the same
+        // file0 document (doc.render).
+        .route("/v1/file0/documents", get(crate::file0::library))
         .route(
             "/v1/file0/documents/{id}/render",
             post(crate::file0::render),

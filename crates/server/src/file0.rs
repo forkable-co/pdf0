@@ -47,6 +47,15 @@ struct RenditionInfo {
     format: String,
 }
 
+/// One document in the file0 library, as file0's `/v1/documents` lists it. Re-exposed
+/// so the shell/SPA can offer "open from the suite library".
+#[derive(Deserialize, Serialize, utoipa::ToSchema)]
+pub struct DocumentMeta {
+    pub id: Uuid,
+    pub title: String,
+    pub created_at: String,
+}
+
 impl Client {
     /// Build a client for the file0 base URL (e.g. `http://acme-file0:8100`).
     pub fn new(base: String) -> Self {
@@ -58,6 +67,20 @@ impl Client {
 
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base)
+    }
+
+    /// The documents in the caller's file0 library they may view (the shared
+    /// library, as file0 returns it for this user's token).
+    pub async fn list_documents(&self, token: &str) -> Result<Vec<DocumentMeta>> {
+        let resp = self
+            .http
+            .get(self.url("/v1/documents"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(net)?;
+        check(resp.status())?;
+        resp.json().await.map_err(net)
     }
 
     /// A document's renditions (used to find the source rendition's id for lineage).
@@ -142,6 +165,29 @@ pub struct RenderOut {
     pub bytes: usize,
     /// Page count of the produced PDF.
     pub pages: i64,
+}
+
+/// `GET /v1/file0/documents` — the suite document library (file0), as this user may
+/// view it, so pdf0's UI can offer "open from the suite library" instead of only its
+/// own documents. Requires a signed-in suite session (a token to forward to file0).
+#[utoipa::path(get, path = "/v1/file0/documents", tag = "content-plane",
+    responses((status = 200, body = [DocumentMeta]), (status = 401), (status = 500)))]
+pub async fn library(
+    State(st): State<AppState>,
+    session: Session,
+) -> Result<Json<Vec<DocumentMeta>>> {
+    let _user = crate::auth::require_user(&session).await?;
+    let client = st
+        .file0
+        .as_ref()
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("FILE0_URL is not configured")))?;
+    let token: String = session
+        .get(S_TOKEN)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(AppError::Unauthorized)?;
+    Ok(Json(client.list_documents(&token).await?))
 }
 
 /// `POST /v1/file0/documents/{id}/render` — the `doc.render` capability over a
