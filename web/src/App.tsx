@@ -181,6 +181,28 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
     refresh();
   }, [refresh]);
 
+  // Deep-link: the shell routes "open a PDF that lives in file0" here as
+  // `/app/?open=<file0-doc-id>` (see id0.rs `enter`). Resolve the document's title
+  // from the suite library and open the in-app viewer, then strip the param so a
+  // reload doesn't re-trigger it.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("open");
+    if (!id) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    let live = true;
+    fetch("/v1/file0/documents", { credentials: "include" })
+      .then((r) => (r.ok ? (r.json() as Promise<SuiteDoc[]>) : []))
+      .then((items) => {
+        if (!live) return;
+        const found = items.find((d) => d.id === id);
+        setFile0View(found ?? { id, title: id, created_at: "" });
+      })
+      .catch(() => live && setFile0View({ id, title: id, created_at: "" }));
+    return () => {
+      live = false;
+    };
+  }, []);
+
   async function signOut() {
     await api.POST("/v1/auth/logout");
     onSignOut();

@@ -256,9 +256,17 @@ pub async fn suite(session: Session) -> axum::Json<SuiteContext> {
 /// token in a query is visible in logs), and full OIDC replaces this with the
 /// authorization-code redirect — so this endpoint only does anything when id0 is
 /// configured, and is the one browser-facing concession of the flagged client.
+///
+/// `open` is an optional deep-link: a file0 document id the shell wants pdf0 to
+/// open on arrival (clicking a PDF in file0 routes here). It is threaded onto the
+/// post-login redirect as a query — a URL `#fragment` would be dropped across the
+/// server redirect — and the SPA reads `?open=` to open the in-app viewer. The id
+/// is validated as a uuid so it can't inject anything into the redirect target.
 #[derive(Deserialize)]
 pub struct EnterQuery {
     token: String,
+    #[serde(default)]
+    open: Option<String>,
 }
 
 pub async fn enter(
@@ -272,7 +280,11 @@ pub async fn enter(
     {
         // Keep the raw token for later cross-app calls (e.g. doc.render on file0).
         let _ = session.insert(crate::file0::S_TOKEN, &q.token).await;
-        return Redirect::to("/app/").into_response();
+        let dest = match q.open.as_deref().and_then(|s| Uuid::parse_str(s).ok()) {
+            Some(id) => format!("/app/?open={id}"),
+            None => "/app/".to_string(),
+        };
+        return Redirect::to(&dest).into_response();
     }
     (StatusCode::UNAUTHORIZED, "id0 token rejected").into_response()
 }
