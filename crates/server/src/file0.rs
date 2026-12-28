@@ -12,14 +12,19 @@
 //! shape the suite's content plane is built around (file0 owns the document, its
 //! renditions and their authz; other apps are editors over it).
 
+use std::sync::Arc;
+
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 use uuid::Uuid;
 
 use crate::commands::DocCtx;
 use crate::error::{AppError, Result};
+use crate::render_cache::RenderKey;
 use crate::routes::AppState;
 
 /// The source rendition pdf0 reads from a file0 document (its uploaded bytes).
@@ -45,6 +50,8 @@ pub struct Client {
 struct RenditionInfo {
     id: Uuid,
     format: String,
+    #[serde(default)]
+    version: i64,
 }
 
 /// One document in the file0 library, as file0's `/v1/documents` lists it. Re-exposed
@@ -107,6 +114,23 @@ impl Client {
             .map_err(net)?;
         check(resp.status())?;
         Ok(resp.bytes().await.map_err(net)?.to_vec())
+    }
+
+    /// The best rendition to view: the `pdf` rendition if present, else the uploaded
+    /// `original`, else the first. Returns its bytes and a cache fingerprint
+    /// (`format@version`) so the viewer busts its page cache when the rendition
+    /// changes. 404 if the document has no renditions the caller can see.
+    async fn read_viewable(&self, token: &str, doc: Uuid) -> Result<(Vec<u8>, String)> {
+        let rends = self.list_renditions(token, doc).await?;
+        let pick = rends
+            .iter()
+            .find(|r| r.format == PDF)
+            .or_else(|| rends.iter().find(|r| r.format == SOURCE))
+            .or_else(|| rends.first())
+            .ok_or(AppError::NotFound)?;
+        let fingerprint = format!("file0:{}@{}", pick.format, pick.version);
+        let bytes = self.read_rendition(token, doc, &pick.format).await?;
+        Ok((bytes, fingerprint))
     }
 
     /// Create or replace a rendition, recording its lineage (produced-by capability
@@ -246,4 +270,104 @@ pub async fn render(
         bytes: n,
         pages,
     }))
+}
+
+/// The file0 client + the caller's forwarded token, or an error if file0 isn't
+/// configured / there is no suite token in the session.
+async fn ctx<'a>(st: &'a AppState, session: &Session) -> Result<(&'a Client, String)> {
+    let client = st
+        .file0
+        .as_deref()
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("FILE0_URL is not configured")))?;
+    let token: String = session
+        .get(S_TOKEN)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(AppError::Unauthorized)?;
+    Ok((client, token))
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct FilePageInfo {
+    /// Number of pages in the viewable rendition.
+    pub count: i32,
+    /// Cache-busting fingerprint (changes when the rendition changes).
+    pub fingerprint: String,
+}
+
+/// `GET /v1/file0/documents/{id}/pages` — page count of a file0 document's viewable
+/// rendition (so pdf0 can view a file0 document **in place**, without importing it).
+#[utoipa::path(get, path = "/v1/file0/documents/{id}/pages", tag = "content-plane",
+    responses((status = 200, body = FilePageInfo), (status = 401), (status = 404)))]
+pub async fn pages(
+    State(st): State<AppState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> Result<Json<FilePageInfo>> {
+    let _user = crate::auth::require_user(&session).await?;
+    let (client, token) = ctx(&st, &session).await?;
+    let (bytes, fingerprint) = client.read_viewable(&token, id).await?;
+    let count = st
+        .render_pool
+        .run(move || DocCtx::open(&bytes).map(|c| c.page_count()))
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("open pool: {e}")))?
+        .map_err(|_| AppError::NotFound)?;
+    Ok(Json(FilePageInfo { count, fingerprint }))
+}
+
+#[derive(Deserialize)]
+pub struct FilePageQuery {
+    #[serde(default)]
+    dpi: Option<f64>,
+    #[serde(default, rename = "v")]
+    _v: Option<String>,
+}
+
+/// `GET /v1/file0/documents/{id}/pages/{page}` — one page (1-based) of a file0
+/// document rendered to PNG, via pdf0's engine over the bytes fetched from file0.
+#[utoipa::path(get, path = "/v1/file0/documents/{id}/pages/{page}", tag = "content-plane",
+    responses((status = 200, content_type = "image/png", body = Vec<u8>), (status = 401), (status = 404)))]
+pub async fn page_png(
+    State(st): State<AppState>,
+    session: Session,
+    Path((id, page)): Path<(Uuid, u32)>,
+    Query(q): Query<FilePageQuery>,
+) -> Result<impl IntoResponse> {
+    let _user = crate::auth::require_user(&session).await?;
+    if page < 1 {
+        return Err(AppError::NotFound);
+    }
+    let dpi = q.dpi.filter(|d| d.is_finite()).unwrap_or(96.0).clamp(24.0, 600.0);
+    let (client, token) = ctx(&st, &session).await?;
+    let (bytes, fingerprint) = client.read_viewable(&token, id).await?;
+    let key = RenderKey {
+        doc: id,
+        page: page as usize,
+        fingerprint,
+        scale_bits: (dpi as f32).to_bits(),
+    };
+    let png = if let Some(hit) = st.render_cache.get(&key) {
+        hit
+    } else {
+        let rendered = st
+            .render_pool
+            .run(move || {
+                DocCtx::open(&bytes).and_then(|c| c.render_png(page, dpi).map_err(|e| format!("{e:?}")))
+            })
+            .await
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("render pool: {e}")))?
+            .map_err(|_| AppError::NotFound)?;
+        let arc = Arc::new(rendered);
+        st.render_cache.insert(key, arc.clone());
+        arc
+    };
+    Ok((
+        [
+            (CONTENT_TYPE, "image/png".to_string()),
+            (CACHE_CONTROL, "private, max-age=31536000, immutable".to_string()),
+        ],
+        png.to_vec(),
+    ))
 }

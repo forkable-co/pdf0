@@ -164,6 +164,7 @@ function SignIn({ onIn }: { onIn: (email: string) => void }) {
 function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void }) {
   const [docs, setDocs] = useState<DocumentSummary[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [file0View, setFile0View] = useState<SuiteDoc | null>(null);
   const [ocrEnabled, setOcrEnabled] = useState(false);
 
   // Deployment capabilities (OCR is off unless the operator provisioned models).
@@ -209,8 +210,15 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
             setOpenId(id);
           }}
         />
+      ) : file0View ? (
+        <FileViewer doc={file0View} onBack={() => setFile0View(null)} />
       ) : (
-        <Library docs={docs} onOpen={setOpenId} onRefresh={refresh} />
+        <Library
+          docs={docs}
+          onOpen={setOpenId}
+          onRefresh={refresh}
+          onOpenFile0={setFile0View}
+        />
       )}
     </div>
   );
@@ -220,10 +228,12 @@ function Library({
   docs,
   onOpen,
   onRefresh,
+  onOpenFile0,
 }: {
   docs: DocumentSummary[];
   onOpen: (id: string) => void;
   onRefresh: () => Promise<DocumentSummary[]>;
+  onOpenFile0: (doc: SuiteDoc) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -278,7 +288,7 @@ function Library({
           ))}
         </ul>
       )}
-      <SuiteLibrary />
+      <SuiteLibrary onOpen={onOpenFile0} />
     </main>
   );
 }
@@ -290,7 +300,7 @@ type SuiteDoc = { id: string; title: string; created_at: string };
 // document runs the doc.render capability (pdf0 reads its source from file0 and
 // writes a `pdf` rendition back onto the same file0 document). The section is hidden
 // when file0 isn't reachable or the session carries no suite token.
-function SuiteLibrary() {
+function SuiteLibrary({ onOpen }: { onOpen: (doc: SuiteDoc) => void }) {
   const [items, setItems] = useState<SuiteDoc[] | null>(null);
   const [note, setNote] = useState<string>("");
 
@@ -327,12 +337,12 @@ function SuiteLibrary() {
       <ul className="doclist">
         {items.map((d) => (
           <li key={d.id}>
-            <span className="doclist-open" aria-hidden="true">
+            <button className="doclist-open" onClick={() => onOpen(d)}>
               <Icon name="doc" className="doclist-ic" />
               <span className="doclist-main">
                 <span className="doclist-title">{d.title}</span>
               </span>
-            </span>
+            </button>
             <Button variant="ghost" onClick={() => void render(d.id)}>
               {t("Render to PDF")}
             </Button>
@@ -340,6 +350,56 @@ function SuiteLibrary() {
         ))}
       </ul>
     </section>
+  );
+}
+
+// Read-only viewer for a document that lives in file0 (the content plane), rendered
+// in place by pdf0's engine over the bytes fetched from file0 — no copy into pdf0's
+// store. Editing a file0 document in the full pdf0 editor is a follow-on.
+function FileViewer({ doc, onBack }: { doc: SuiteDoc; onBack: () => void }) {
+  const [info, setInfo] = useState<{ count: number; fingerprint: string } | null>(null);
+  const [err, setErr] = useState(false);
+  useEffect(() => {
+    let live = true;
+    fetch(`/v1/file0/documents/${doc.id}/pages`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("open"))))
+      .then((d) => {
+        if (live) setInfo(d as { count: number; fingerprint: string });
+      })
+      .catch(() => live && setErr(true));
+    return () => {
+      live = false;
+    };
+  }, [doc.id]);
+
+  return (
+    <main className="file0-viewer">
+      <div className="file0-viewer-bar">
+        <IconButton icon={<Icon name="pagePrev" />} label={t("Back")} onClick={onBack} />
+        <span className="file0-viewer-title">{doc.title}</span>
+        <span className="file0-viewer-sub">{t("Suite library (file0)")}</span>
+      </div>
+      {err ? (
+        <p className="empty">{t("Couldn't open this document.")}</p>
+      ) : !info ? (
+        <div className="empty">
+          <Spinner size={22} /> <span>{t("Loading…")}</span>
+        </div>
+      ) : (
+        <div className="file0-pages">
+          {Array.from({ length: info.count }, (_, i) => i + 1).map((n) => (
+            <img
+              key={n}
+              className="file0-page"
+              alt={tn("Page {n}", "Page {n}", n, { n })}
+              src={`/v1/file0/documents/${doc.id}/pages/${n}?dpi=144&v=${encodeURIComponent(
+                info.fingerprint,
+              )}`}
+            />
+          ))}
+        </div>
+      )}
+    </main>
   );
 }
 

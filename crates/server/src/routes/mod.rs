@@ -180,6 +180,11 @@ pub fn router(
         // file0-stored document to a `pdf` rendition written back onto the same
         // file0 document (doc.render).
         .route("/v1/file0/documents", get(crate::file0::library))
+        .route("/v1/file0/documents/{id}/pages", get(crate::file0::pages))
+        .route(
+            "/v1/file0/documents/{id}/pages/{page}",
+            get(crate::file0::page_png),
+        )
         .route(
             "/v1/file0/documents/{id}/render",
             post(crate::file0::render),

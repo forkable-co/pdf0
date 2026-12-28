@@ -1165,3 +1165,13 @@ body {
   font-size: 0.8rem;
   color: var(--faint, #8295a6);
 }
+
+/* Suite library (file0) section + its read-only viewer. */
+.library-suite { margin-top: 28px; }
+.library-suite h2 { font-size: 15px; color: var(--muted); margin: 0 0 8px; }
+.file0-viewer { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.file0-viewer-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line, rgba(0,0,0,.1)); background: var(--surface); }
+.file0-viewer-title { font-weight: 600; }
+.file0-viewer-sub { color: var(--muted); font-size: 12px; }
+.file0-pages { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 20px; }
+.file0-page { max-width: 900px; width: 100%; height: auto; box-shadow: 0 1px 6px rgba(0,0,0,.25); background: #fff; }
