@@ -21,6 +21,10 @@ pub struct Config {
     /// Where rendition bytes live. Default: Postgres (pdf0's original turnkey
     /// behaviour); set `BLOB_BACKEND` to move bytes out of the database.
     pub blob: BlobConfig,
+    /// Base URL of file0, the suite document service (`FILE0_URL`, e.g.
+    /// `http://acme-file0:8100`). When set, pdf0 can run the `doc.render` capability
+    /// over a file0-stored document; unset → the capability is unavailable.
+    pub file0: Option<String>,
 }
 
 /// The blob backend for rendition bytes. Metadata is always Postgres under RLS;
@@ -125,6 +129,7 @@ impl Config {
                 .unwrap_or(false),
             web_dist: std::env::var("WEB_DIST").unwrap_or_else(|_| "web/dist".to_string()),
             blob: BlobConfig::from_env()?,
+            file0: std::env::var("FILE0_URL").ok().filter(|s| !s.is_empty()),
             id0: {
                 let jwks_json = std::env::var("ID0_JWKS_JSON").ok().filter(|s| !s.is_empty());
                 let jwks_url = std::env::var("ID0_JWKS_URL").ok().filter(|s| !s.is_empty());

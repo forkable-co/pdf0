@@ -60,6 +60,9 @@ pub struct AppState {
     /// when OCR is unavailable. Reported by `/v1/capabilities` so the UI offers OCR
     /// only when it works and names the right engine on `ocr_recognize`.
     pub ocr_engine: Option<String>,
+    /// Client for file0, the suite document service. When set, the `doc.render`
+    /// capability can run over a file0-stored document. `None` → FILE0_URL unset.
+    pub file0: Option<std::sync::Arc<crate::file0::Client>>,
 }
 
 /// Build the session-manager layer over a Postgres-backed store.
@@ -89,15 +92,27 @@ pub async fn session_layer(
     Ok(SessionManagerLayer::new(store).with_secure(secure_cookies))
 }
 
+/// Optional integrations wired into the router, each off by default: id0 token
+/// acceptance, the detected OCR engine, and the file0 document-service client.
+pub struct Integrations {
+    pub id0: Option<std::sync::Arc<crate::id0::Verifier>>,
+    pub ocr_engine: Option<String>,
+    pub file0: Option<std::sync::Arc<crate::file0::Client>>,
+}
+
 pub fn router(
     pool: PgPool,
     store: std::sync::Arc<dyn crate::store::DocumentStore>,
     docstore: zero_docstore::DocStore,
     sessions: SessionManagerLayer<PostgresStore>,
     web_dist: &str,
-    id0: Option<std::sync::Arc<crate::id0::Verifier>>,
-    ocr_engine: Option<String>,
+    integrations: Integrations,
 ) -> Router {
+    let Integrations {
+        id0,
+        ocr_engine,
+        file0,
+    } = integrations;
     let state = AppState {
         store,
         docstore,
@@ -107,6 +122,7 @@ pub fn router(
         authz: crate::authz::AuthzCache::new(AUTHZ_CACHE_TTL),
         id0,
         ocr_engine,
+        file0,
     };
 
     // The built SPA under /app: real files in /app/assets/* are served from disk;
@@ -160,6 +176,14 @@ pub fn router(
         )
         .route("/v1/commands", get(commands::list_commands))
         .route("/v1/documents/{id}/commands", post(commands::run_command))
+        // Cross-app content plane: the shared file0 library, and rendering a
+        // file0-stored document to a `pdf` rendition written back onto the same
+        // file0 document (doc.render).
+        .route("/v1/file0/documents", get(crate::file0::library))
+        .route(
+            "/v1/file0/documents/{id}/render",
+            post(crate::file0::render),
+        )
         .fallback(spa_fallback)
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
         // Runs inside the session layer (so `Session` is available): when id0 is

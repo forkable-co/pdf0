@@ -140,11 +140,16 @@ pub async fn bearer_auth(
         let already = session.get::<Uuid>("uid").await.ok().flatten().is_some();
         if !already && let Some(token) = bearer(&req) {
             match verifier.verify(token) {
-                Ok(claims) => {
-                    if let Err(e) = establish(&state, &session, &claims).await {
+                Ok(claims) => match establish(&state, &session, &claims).await {
+                    // Keep the raw token so pdf0 can act on file0 as this user
+                    // (the doc.render capability forwards it). Best-effort.
+                    Ok(()) => {
+                        let _ = session.insert(crate::file0::S_TOKEN, token).await;
+                    }
+                    Err(e) => {
                         tracing::debug!("id0 token validated but not established: {e:?}");
                     }
-                }
+                },
                 Err(_) => tracing::debug!("id0 bearer token rejected"),
             }
         }
@@ -265,6 +270,8 @@ pub async fn enter(
         && let Ok(claims) = verifier.verify(&q.token)
         && establish(&state, &session, &claims).await.is_ok()
     {
+        // Keep the raw token for later cross-app calls (e.g. doc.render on file0).
+        let _ = session.insert(crate::file0::S_TOKEN, &q.token).await;
         return Redirect::to("/app/").into_response();
     }
     (StatusCode::UNAUTHORIZED, "id0 token rejected").into_response()
