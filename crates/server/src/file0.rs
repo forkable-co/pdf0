@@ -1,0 +1,203 @@
+//! Client for **file0**, the suite's document service, and the first cross-app
+//! capability over the shared content plane (0-contrib `docs/content-plane-phasing.md`
+//! Phase 1b).
+//!
+//! When `FILE0_URL` is set, pdf0 can act on a document that lives in file0: read its
+//! source rendition, run the PdfCraft engine over it, and write a derived `pdf`
+//! rendition **back onto the same file0 document** — no download/upload, the bytes
+//! never round-trip the browser. pdf0 calls file0 with the end user's **own**
+//! Keycloak token (captured at `/enter` and kept in the session), so file0
+//! authorizes the call exactly as it authorizes its own UI: `view` to read a
+//! rendition, `edit` to write one. This is pdf0 acting as a *client* of file0, the
+//! shape the suite's content plane is built around (file0 owns the document, its
+//! renditions and their authz; other apps are editors over it).
+
+use axum::Json;
+use axum::extract::{Path, State};
+use serde::{Deserialize, Serialize};
+use tower_sessions::Session;
+use uuid::Uuid;
+
+use crate::commands::DocCtx;
+use crate::error::{AppError, Result};
+use crate::routes::AppState;
+
+/// The source rendition pdf0 reads from a file0 document (its uploaded bytes).
+const SOURCE: &str = "original";
+/// The derived rendition pdf0 writes back.
+const PDF: &str = "pdf";
+/// The capability recorded as the derived rendition's producer (its lineage).
+const CAPABILITY: &str = "doc.render";
+/// Session key holding the caller's raw Keycloak token, stashed at `/enter` so pdf0
+/// can act on file0 as that user.
+pub const S_TOKEN: &str = "id0_token";
+
+/// A thin HTTP client for file0's content surface. Cheap to clone.
+#[derive(Clone)]
+pub struct Client {
+    http: reqwest::Client,
+    base: String,
+}
+
+/// One rendition, as file0's `/renditions` endpoints return it (pdf0 reads only the
+/// fields it needs: the id, to record lineage, and the format, to find the source).
+#[derive(Deserialize)]
+struct RenditionInfo {
+    id: Uuid,
+    format: String,
+}
+
+impl Client {
+    /// Build a client for the file0 base URL (e.g. `http://acme-file0:8100`).
+    pub fn new(base: String) -> Self {
+        Self {
+            http: reqwest::Client::new(),
+            base: base.trim_end_matches('/').to_string(),
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    /// A document's renditions (used to find the source rendition's id for lineage).
+    async fn list_renditions(&self, token: &str, doc: Uuid) -> Result<Vec<RenditionInfo>> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/v1/documents/{doc}/renditions")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(net)?;
+        check(resp.status())?;
+        resp.json().await.map_err(net)
+    }
+
+    /// A rendition's bytes.
+    async fn read_rendition(&self, token: &str, doc: Uuid, format: &str) -> Result<Vec<u8>> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/v1/documents/{doc}/renditions/{format}")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(net)?;
+        check(resp.status())?;
+        Ok(resp.bytes().await.map_err(net)?.to_vec())
+    }
+
+    /// Create or replace a rendition, recording its lineage (produced-by capability
+    /// + the source it derives from).
+    async fn put_rendition(
+        &self,
+        token: &str,
+        doc: Uuid,
+        format: &str,
+        bytes: Vec<u8>,
+        produced_by: &str,
+        derived_from: Uuid,
+    ) -> Result<()> {
+        let resp = self
+            .http
+            .put(self.url(&format!("/v1/documents/{doc}/renditions/{format}")))
+            .bearer_auth(token)
+            .header("x-produced-by", produced_by)
+            .header("x-derived-from", derived_from.to_string())
+            .header("x-content-type", "application/pdf")
+            .body(bytes)
+            .send()
+            .await
+            .map_err(net)?;
+        check(resp.status())?;
+        Ok(())
+    }
+}
+
+fn net(e: reqwest::Error) -> AppError {
+    AppError::Internal(anyhow::anyhow!("file0 call failed: {e}"))
+}
+
+/// Map a file0 HTTP status onto pdf0's error contract — authorization decisions
+/// made by file0 surface to pdf0's caller unchanged.
+fn check(status: reqwest::StatusCode) -> Result<()> {
+    if status.is_success() {
+        return Ok(());
+    }
+    match status.as_u16() {
+        401 => Err(AppError::Unauthorized),
+        403 => Err(AppError::Forbidden),
+        404 => Err(AppError::NotFound),
+        other => Err(AppError::Internal(anyhow::anyhow!(
+            "file0 returned HTTP {other}"
+        ))),
+    }
+}
+
+/// What the render capability produced.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct RenderOut {
+    /// The rendition format written back to file0 (`pdf`).
+    pub format: String,
+    /// Size of the produced PDF in bytes.
+    pub bytes: usize,
+    /// Page count of the produced PDF.
+    pub pages: i64,
+}
+
+/// `POST /v1/file0/documents/{id}/render` — the `doc.render` capability over a
+/// shared document. Reads the document's source rendition from file0, runs it
+/// through the PdfCraft engine, and writes the resulting `pdf` rendition back onto
+/// the same file0 document, with provenance. The caller must be signed in (a suite
+/// session) and hold `edit` on the document (enforced by file0).
+#[utoipa::path(post, path = "/v1/file0/documents/{id}/render", tag = "content-plane",
+    responses(
+        (status = 200, body = RenderOut),
+        (status = 400, description = "source is not a parseable PDF"),
+        (status = 401, description = "not signed in with a suite token"),
+        (status = 403, description = "not authorized on the document in file0"),
+        (status = 404, description = "no such document or source rendition"),
+        (status = 500, description = "FILE0_URL not configured"),
+    ))]
+pub async fn render(
+    State(st): State<AppState>,
+    session: Session,
+    Path(doc): Path<Uuid>,
+) -> Result<Json<RenderOut>> {
+    // Must be signed in, and via a suite token (so we have one to forward to file0).
+    let _user = crate::auth::require_user(&session).await?;
+    let client = st
+        .file0
+        .as_ref()
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("FILE0_URL is not configured")))?;
+    let token: String = session
+        .get(S_TOKEN)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(AppError::Unauthorized)?;
+
+    // Find the source rendition (for its id → lineage) and read its bytes.
+    let rends = client.list_renditions(&token, doc).await?;
+    let source = rends
+        .iter()
+        .find(|r| r.format == SOURCE)
+        .ok_or(AppError::NotFound)?;
+    let bytes = client.read_rendition(&token, doc, SOURCE).await?;
+
+    // Run the engine: parse + re-serialize to a normalized PDF rendition.
+    let ctx = DocCtx::open(&bytes).map_err(|_| AppError::BadRequest("source is not a parseable PDF"))?;
+    let pages = ctx.page_count() as i64;
+    let out = ctx
+        .serialize()
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("pdf render failed: {e:?}")))?;
+    let n = out.len();
+
+    client
+        .put_rendition(&token, doc, PDF, out, CAPABILITY, source.id)
+        .await?;
+    Ok(Json(RenderOut {
+        format: PDF.to_string(),
+        bytes: n,
+        pages,
+    }))
+}

@@ -16,6 +16,7 @@ mod authz;
 mod commands;
 mod config;
 mod error;
+mod file0;
 mod format;
 mod id0;
 mod openapi;
@@ -161,8 +162,32 @@ async fn main() -> anyhow::Result<()> {
         ),
     }
 
+    // Optional file0 client: when FILE0_URL is set, pdf0 can run the doc.render
+    // capability over a document that lives in file0 (the suite document service).
+    let file0 = match cfg.file0.as_ref() {
+        Some(url) => {
+            tracing::info!("file0 client enabled: doc.render available over {url}");
+            Some(std::sync::Arc::new(file0::Client::new(url.clone())))
+        }
+        None => {
+            tracing::info!("file0 client disabled (FILE0_URL unset): doc.render unavailable");
+            None
+        }
+    };
+
     let sessions = routes::session_layer(&pool, cfg.secure_cookies).await?;
-    let app = routes::router(pool, store, docstore, sessions, &cfg.web_dist, id0, ocr_engine);
+    let app = routes::router(
+        pool,
+        store,
+        docstore,
+        sessions,
+        &cfg.web_dist,
+        routes::Integrations {
+            id0,
+            ocr_engine,
+            file0,
+        },
+    );
 
     let listener = tokio::net::TcpListener::bind(&cfg.bind_addr)
         .await
