@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { Button, Field, IconButton, Select } from "@forkable-co/ui";
 import { capabilities, runTool, CommandFailed } from "./api";
 import { Icon } from "./Icon";
+import { t } from "./i18n";
 
 type OcrResult = { words?: number; pages?: unknown[] };
 
@@ -58,13 +59,13 @@ export function OcrPanel({ docId, version, onClose, onDidWrite }: OcrPanelProps)
       const params: Record<string, unknown> = { language: lang };
       if (engine) params.engine = engine;
       const out = await runTool(docId, "ocr_recognize", params, version);
-      if (!out.ok) setError(out.message ?? "OCR could not run.");
+      if (!out.ok) setError(out.message ?? t("OCR could not run."));
       else {
         setResult((out.result ?? {}) as OcrResult);
         if (out.changed) onDidWrite(out.version);
       }
     } catch (e) {
-      setError(e instanceof CommandFailed ? e.message : "OCR could not run.");
+      setError(e instanceof CommandFailed ? e.message : t("OCR could not run."));
     } finally {
       setBusy(false);
     }
@@ -73,32 +74,32 @@ export function OcrPanel({ docId, version, onClose, onDidWrite }: OcrPanelProps)
   const pages = result?.pages?.length ?? 0;
 
   return (
-    <aside className="side ocr" aria-label="OCR">
+    <aside className="side ocr" aria-label={t("OCR")}>
       <div className="side-head">
-        <h2>Make searchable (OCR)</h2>
-        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+        <h2>{t("Make searchable (OCR)")}</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label={t("Close")} onClick={onClose} />
       </div>
 
       <p className="ocr-intro">
-        Recognise the text on scanned pages and add it as an invisible, searchable layer. The page image is not changed, and pages that already have text are left alone.
+        {t("Recognise the text on scanned pages and add it as an invisible, searchable layer. The page image is not changed, and pages that already have text are left alone.")}
       </p>
 
-      <Field label="Language">
-        {() => <Select ariaLabel="OCR language" value={lang} onChange={setLang} options={LANGS} />}
+      <Field label={t("Language")}>
+        {() => <Select ariaLabel={t("OCR language")} value={lang} onChange={setLang} options={LANGS.map((o) => ({ ...o, label: t(o.label) }))} />}
       </Field>
 
-      {engine && <p className="ocr-engine">Engine: {ENGINE_LABEL[engine] ?? engine}</p>}
+      {engine && <p className="ocr-engine">{t("Engine: {name}", { name: ENGINE_LABEL[engine] ?? engine })}</p>}
 
       {error && <p className="ocr-error" role="alert">{error}</p>}
 
       {result && (
         <p className="ocr-result">
-          Recognised <strong>{result.words ?? 0}</strong> word{(result.words ?? 0) === 1 ? "" : "s"} across {pages} page{pages === 1 ? "" : "s"}. The document is now searchable.
+          {t("Recognised {words} words across {pages} pages — the document is now searchable.", { words: result.words ?? 0, pages })}
         </p>
       )}
 
       <Button variant="primary" loading={busy} disabled={busy} onClick={recognize}>
-        Recognise text
+        {t("Recognise text")}
       </Button>
     </aside>
   );

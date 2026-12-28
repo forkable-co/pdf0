@@ -10,6 +10,7 @@ import { useState, type ReactNode } from "react";
 import { Button, Checkbox, ColorField, Dialog, Field, Select, Slider, TextField, Textarea } from "@forkable-co/ui";
 import type { DialogKind } from "./ribbonLayout";
 import type { Overview } from "./api";
+import { t } from "./i18n";
 
 /** One engine tool invocation (`tool` + its params), run via `runTool`. */
 export type Cmd = { tool: string; params: Record<string, unknown> };
@@ -61,7 +62,7 @@ export function EditDialog({ spec, pageCount, currentPage, overview, onSubmit, o
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      title={TITLES[spec.kind]}
+      title={t(TITLES[spec.kind])}
       size={spec.kind === "replace" || spec.kind === "protect" || spec.kind === "addText" ? "md" : "sm"}
     >
       <Body spec={spec} pageCount={pageCount} currentPage={currentPage} overview={overview} onSubmit={onSubmit} onClose={onClose} />
@@ -74,10 +75,10 @@ function Foot({ onClose, onOk, okLabel = "Apply", danger }: { onClose: () => voi
   return (
     <div className="dlg-foot">
       <Button variant="ghost" onClick={onClose}>
-        Cancel
+        {t("Cancel")}
       </Button>
       <Button variant={danger ? "danger" : "primary"} onClick={onOk}>
-        {okLabel}
+        {t(okLabel)}
       </Button>
     </div>
   );
@@ -133,10 +134,10 @@ function PropertiesBody({ overview, onSubmit, onClose }: BodyProps & { overview:
   };
   return (
     <>
-      <Field label="Title">{(p) => <TextField {...p} value={title} onChange={(e) => setTitle(e.target.value)} />}</Field>
-      <Field label="Author">{(p) => <TextField {...p} value={author} onChange={(e) => setAuthor(e.target.value)} />}</Field>
-      <Field label="Subject">{(p) => <TextField {...p} value={subject} onChange={(e) => setSubject(e.target.value)} />}</Field>
-      <Field label="Keywords">{(p) => <TextField {...p} value={keywords} onChange={(e) => setKeywords(e.target.value)} />}</Field>
+      <Field label={t("Title")}>{(p) => <TextField {...p} value={title} onChange={(e) => setTitle(e.target.value)} />}</Field>
+      <Field label={t("Author")}>{(p) => <TextField {...p} value={author} onChange={(e) => setAuthor(e.target.value)} />}</Field>
+      <Field label={t("Subject")}>{(p) => <TextField {...p} value={subject} onChange={(e) => setSubject(e.target.value)} />}</Field>
+      <Field label={t("Keywords")}>{(p) => <TextField {...p} value={keywords} onChange={(e) => setKeywords(e.target.value)} />}</Field>
       <Foot onClose={onClose} onOk={ok} okLabel="Save" />
     </>
   );
@@ -154,13 +155,13 @@ function InsertBlankBody({ currentPage, onSubmit, onClose }: BodyProps & { curre
   };
   return (
     <>
-      <Field label="Insert as page" hint="Where the blank page lands (1-based).">
+      <Field label={t("Insert as page")} hint={t("Where the blank page lands (1-based).")}>
         {(p) => <TextField {...p} type="number" min={1} value={at} onChange={(e) => setAt(e.target.value)} />}
       </Field>
-      <Field label="Width (points)" hint="Leave blank to match the neighbouring page.">
+      <Field label={t("Width (points)")} hint={t("Leave blank to match the neighbouring page.")}>
         {(p) => <TextField {...p} type="number" value={width} onChange={(e) => setWidth(e.target.value)} />}
       </Field>
-      <Field label="Height (points)">
+      <Field label={t("Height (points)")}>
         {(p) => <TextField {...p} type="number" value={height} onChange={(e) => setHeight(e.target.value)} />}
       </Field>
       <Foot onClose={onClose} onOk={ok} okLabel="Insert" />
@@ -192,15 +193,15 @@ function PageNumbersBody({ pageCount, onSubmit, onClose }: BodyProps & { pageCou
   };
   return (
     <>
-      <Row label="Numeral style">
-        <Select value={style} onChange={setStyle} options={PAGE_STYLES} />
+      <Row label={t("Numeral style")}>
+        <Select value={style} onChange={setStyle} options={PAGE_STYLES.map((o) => ({ ...o, label: t(o.label) }))} />
       </Row>
       <div className="dlg-row2">
-        <Field label="From page">{(p) => <TextField {...p} type="number" min={1} value={from} onChange={(e) => setFrom(e.target.value)} />}</Field>
-        <Field label="To page">{(p) => <TextField {...p} type="number" min={1} value={to} onChange={(e) => setTo(e.target.value)} />}</Field>
+        <Field label={t("From page")}>{(p) => <TextField {...p} type="number" min={1} value={from} onChange={(e) => setFrom(e.target.value)} />}</Field>
+        <Field label={t("To page")}>{(p) => <TextField {...p} type="number" min={1} value={to} onChange={(e) => setTo(e.target.value)} />}</Field>
       </div>
-      <Field label="Start numbering at">{(p) => <TextField {...p} type="number" value={start} onChange={(e) => setStart(e.target.value)} />}</Field>
-      <Field label="Prefix" hint='e.g. "Page " → "Page 1".'>
+      <Field label={t("Start numbering at")}>{(p) => <TextField {...p} type="number" value={start} onChange={(e) => setStart(e.target.value)} />}</Field>
+      <Field label={t("Prefix")} hint={t('e.g. "Page " → "Page 1".')}>
         {(p) => <TextField {...p} value={prefix} onChange={(e) => setPrefix(e.target.value)} />}
       </Field>
       <Foot onClose={onClose} onOk={ok} okLabel="Add numbers" />
@@ -221,29 +222,29 @@ function ScaleBody({ onSubmit, onClose }: BodyProps) {
   };
   return (
     <>
-      <Field label="Width (points)" hint="A4 ≈ 595 × 842; US Letter ≈ 612 × 792.">
+      <Field label={t("Width (points)")} hint={t("A4 ≈ 595 × 842; US Letter ≈ 612 × 792.")}>
         {(p) => <TextField {...p} type="number" value={width} onChange={(e) => setWidth(e.target.value)} />}
       </Field>
-      <Field label="Height (points)">
+      <Field label={t("Height (points)")}>
         {(p) => <TextField {...p} type="number" value={height} onChange={(e) => setHeight(e.target.value)} />}
       </Field>
-      <Row label="Mode">
+      <Row label={t("Mode")}>
         <Select
           value={mode}
           onChange={setMode}
           options={[
-            { value: "fit", label: "Fit inside" },
-            { value: "fill", label: "Fill (may crop)" },
+            { value: "fit", label: t("Fit inside") },
+            { value: "fill", label: t("Fill (may crop)") },
           ]}
         />
       </Row>
-      <Row label="Orientation">
+      <Row label={t("Orientation")}>
         <Select
           value={orientation}
           onChange={setOrientation}
           options={[
-            { value: "match", label: "Match each page" },
-            { value: "exact", label: "Exactly as given" },
+            { value: "match", label: t("Match each page") },
+            { value: "exact", label: t("Exactly as given") },
           ]}
         />
       </Row>
@@ -269,12 +270,12 @@ function ReplaceBody({ onSubmit, onClose }: BodyProps) {
   };
   return (
     <>
-      <Field label="Find">{(p) => <TextField {...p} value={find} onChange={(e) => setFind(e.target.value)} />}</Field>
-      <Field label="Replace with">{(p) => <TextField {...p} value={replace} onChange={(e) => setReplace(e.target.value)} />}</Field>
+      <Field label={t("Find")}>{(p) => <TextField {...p} value={find} onChange={(e) => setFind(e.target.value)} />}</Field>
+      <Field label={t("Replace with")}>{(p) => <TextField {...p} value={replace} onChange={(e) => setReplace(e.target.value)} />}</Field>
       <div className="dlg-checks">
-        <Checkbox label="Match case" checked={caseSensitive} onCheckedChange={setCaseSensitive} />
-        <Checkbox label="Whole words only" checked={wholeWords} onCheckedChange={setWholeWords} />
-        <Checkbox label="Replace every match" checked={all} onCheckedChange={setAll} />
+        <Checkbox label={t("Match case")} checked={caseSensitive} onCheckedChange={setCaseSensitive} />
+        <Checkbox label={t("Whole words only")} checked={wholeWords} onCheckedChange={setWholeWords} />
+        <Checkbox label={t("Replace every match")} checked={all} onCheckedChange={setAll} />
       </div>
       <Foot onClose={onClose} onOk={ok} okLabel="Replace" />
     </>
@@ -297,21 +298,21 @@ function WatermarkBody({ onSubmit, onClose }: BodyProps) {
   };
   return (
     <>
-      <Field label="Text">{(p) => <TextField {...p} value={text} onChange={(e) => setText(e.target.value)} />}</Field>
-      <Row label={`Opacity — ${Math.round(opacity * 100)}%`}>
+      <Field label={t("Text")}>{(p) => <TextField {...p} value={text} onChange={(e) => setText(e.target.value)} />}</Field>
+      <Row label={t("Opacity — {pct}%", { pct: Math.round(opacity * 100) })}>
         <Slider value={opacity} onValueChange={setOpacity} min={0.05} max={1} step={0.05} />
       </Row>
-      <Field label="Rotation (degrees, counter-clockwise)">
+      <Field label={t("Rotation (degrees, counter-clockwise)")}>
         {(p) => <TextField {...p} type="number" value={rotation} onChange={(e) => setRotation(e.target.value)} />}
       </Field>
-      <Field label="Size (fraction of the page)">
+      <Field label={t("Size (fraction of the page)")}>
         {(p) => <TextField {...p} type="number" value={scale} onChange={(e) => setScale(e.target.value)} />}
       </Field>
-      <Row label="Colour">
+      <Row label={t("Colour")}>
         <ColorField value={color} onChange={(e) => setColor(e.target.value)} />
       </Row>
       <div className="dlg-checks">
-        <Checkbox label="Place behind the page content" checked={behind} onCheckedChange={setBehind} />
+        <Checkbox label={t("Place behind the page content")} checked={behind} onCheckedChange={setBehind} />
       </div>
       <Foot onClose={onClose} onOk={ok} okLabel="Add watermark" />
     </>
@@ -324,11 +325,11 @@ function FlattenBody({ onSubmit, onClose }: BodyProps) {
   return (
     <>
       <p className="dlg-note">
-        Flattening bakes annotations and form fields into the page content so they can no longer be edited or filled.
+        {t("Flattening bakes annotations and form fields into the page content so they can no longer be edited or filled.")}
       </p>
       <div className="dlg-checks">
-        <Checkbox label="Flatten comments & annotations" checked={comments} onCheckedChange={setComments} />
-        <Checkbox label="Flatten form fields" checked={fields} onCheckedChange={setFields} />
+        <Checkbox label={t("Flatten comments & annotations")} checked={comments} onCheckedChange={setComments} />
+        <Checkbox label={t("Flatten form fields")} checked={fields} onCheckedChange={setFields} />
       </div>
       <Foot onClose={onClose} onOk={() => onSubmit([{ tool: "doc_flatten", params: { comments, fields } }])} okLabel="Flatten" />
     </>
@@ -362,21 +363,21 @@ function ProtectBody({ onSubmit, onClose }: BodyProps) {
   };
   return (
     <>
-      <p className="dlg-note">Passwords are sent to your server to encrypt the document; pdf0 never stores them.</p>
-      <Field label="Open password" hint="Required to open the document. Leave blank for none.">
+      <p className="dlg-note">{t("Passwords are sent to your server to encrypt the document; pdf0 never stores them.")}</p>
+      <Field label={t("Open password")} hint={t("Required to open the document. Leave blank for none.")}>
         {(p) => <TextField {...p} type="password" value={open} onChange={(e) => setOpen(e.target.value)} />}
       </Field>
-      <Field label="Permissions password" hint="Required to change permissions.">
+      <Field label={t("Permissions password")} hint={t("Required to change permissions.")}>
         {(p) => <TextField {...p} type="password" value={perms} onChange={(e) => setPerms(e.target.value)} />}
       </Field>
-      <Row label="Printing">
-        <Select value={printing} onChange={setPrinting} options={PRINTING} />
+      <Row label={t("Printing")}>
+        <Select value={printing} onChange={setPrinting} options={PRINTING.map((o) => ({ ...o, label: t(o.label) }))} />
       </Row>
-      <Row label="Allowed changes">
-        <Select value={changes} onChange={setChanges} options={CHANGES} />
+      <Row label={t("Allowed changes")}>
+        <Select value={changes} onChange={setChanges} options={CHANGES.map((o) => ({ ...o, label: t(o.label) }))} />
       </Row>
       <div className="dlg-checks">
-        <Checkbox label="Allow copying text and graphics" checked={copy} onCheckedChange={setCopy} />
+        <Checkbox label={t("Allow copying text and graphics")} checked={copy} onCheckedChange={setCopy} />
       </div>
       <Foot onClose={onClose} onOk={ok} okLabel="Protect" />
     </>
@@ -411,10 +412,14 @@ function AddTextBody({ point, onSubmit, onClose }: BodyProps & { point: { page: 
   return (
     <>
       <p className="dlg-note">
-        Placing on page {point.page} at ({Math.round(point.x)}, {Math.round(point.y)}) pt.
+        {t("Placing on page {page} at ({x}, {y}) pt.", {
+          page: point.page,
+          x: Math.round(point.x),
+          y: Math.round(point.y),
+        })}
       </p>
-      <Field label="Text">{(p) => <Textarea {...p} rows={3} value={text} onChange={(e) => setText(e.target.value)} />}</Field>
-      <Row label="Font">
+      <Field label={t("Text")}>{(p) => <Textarea {...p} rows={3} value={text} onChange={(e) => setText(e.target.value)} />}</Field>
+      <Row label={t("Font")}>
         <Select
           value={font}
           onChange={setFont}
@@ -425,13 +430,13 @@ function AddTextBody({ point, onSubmit, onClose }: BodyProps & { point: { page: 
           ]}
         />
       </Row>
-      <Field label="Size (points)">{(p) => <TextField {...p} type="number" value={size} onChange={(e) => setSize(e.target.value)} />}</Field>
-      <Row label="Colour">
+      <Field label={t("Size (points)")}>{(p) => <TextField {...p} type="number" value={size} onChange={(e) => setSize(e.target.value)} />}</Field>
+      <Row label={t("Colour")}>
         <ColorField value={color} onChange={(e) => setColor(e.target.value)} />
       </Row>
       <div className="dlg-checks">
-        <Checkbox label="Bold" checked={bold} onCheckedChange={setBold} />
-        <Checkbox label="Italic" checked={italic} onCheckedChange={setItalic} />
+        <Checkbox label={t("Bold")} checked={bold} onCheckedChange={setBold} />
+        <Checkbox label={t("Italic")} checked={italic} onCheckedChange={setItalic} />
       </div>
       <Foot onClose={onClose} onOk={ok} okLabel="Add text" />
     </>

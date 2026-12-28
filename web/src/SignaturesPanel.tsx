@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Chip, IconButton } from "@forkable-co/ui";
 import { readTool } from "./api";
 import { Icon } from "./Icon";
+import { t } from "./i18n";
 
 type Cert = {
   name?: string;
@@ -80,7 +81,7 @@ export function SignaturesPanel({ docId, version, onJump, onClose }: SignaturesP
       setData((out.result ?? {}) as SignList);
       setError(null);
     } catch {
-      setError("Couldn't read signatures.");
+      setError(t("Couldn't read signatures."));
     }
     // version: re-verify if the document changed under us.
   }, [docId, version]);
@@ -92,24 +93,24 @@ export function SignaturesPanel({ docId, version, onJump, onClose }: SignaturesP
   const sigs = data?.signatures ?? [];
 
   return (
-    <aside className="side sig" aria-label="Signatures">
+    <aside className="side sig" aria-label={t("Signatures")}>
       <div className="side-head">
-        <h2>Signatures</h2>
-        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+        <h2>{t("Signatures")}</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label={t("Close")} onClick={onClose} />
       </div>
 
       {error && <p className="sig-error" role="alert">{error}</p>}
 
       {data == null ? (
-        <p className="empty">Loading…</p>
+        <p className="empty">{t("Loading…")}</p>
       ) : sigs.length === 0 ? (
-        <p className="empty">This document has no signature fields.</p>
+        <p className="empty">{t("This document has no signature fields.")}</p>
       ) : (
         <>
           <p className="sig-overview">
-            {data.signed ?? 0} of {data.count ?? sigs.length} field{(data.count ?? sigs.length) === 1 ? "" : "s"} signed
+            {t("{signed} of {count} fields signed", { signed: data.signed ?? 0, count: data.count ?? sigs.length })}
             {(data.signed ?? 0) > 0 && (
-              <Chip tone={data.all_valid ? "success" : "danger"}>{data.all_valid ? "All valid" : "Needs attention"}</Chip>
+              <Chip tone={data.all_valid ? "success" : "danger"}>{data.all_valid ? t("All valid") : t("Needs attention")}</Chip>
             )}
           </p>
 
@@ -119,10 +120,10 @@ export function SignaturesPanel({ docId, version, onJump, onClose }: SignaturesP
               return (
                 <li key={s.field || i} className="sig-item">
                   <div className="sig-top">
-                    <Chip tone={TONE[status] ?? "muted"}>{STATUS_LABEL[status] ?? status}</Chip>
+                    <Chip tone={TONE[status] ?? "muted"}>{t(STATUS_LABEL[status] ?? status)}</Chip>
                     {s.page != null && (
-                      <button className="sig-jump" onClick={() => onJump(s.page!)} title={`Go to page ${s.page}`}>
-                        p.{s.page}
+                      <button className="sig-jump" onClick={() => onJump(s.page!)} title={t("Go to page {n}", { n: s.page! })}>
+                        {t("p.{n}", { n: s.page })}
                       </button>
                     )}
                   </div>
@@ -132,18 +133,18 @@ export function SignaturesPanel({ docId, version, onJump, onClose }: SignaturesP
 
                   {s.signed && (
                     <dl className="sig-meta">
-                      {s.signer && (<><dt>Signer</dt><dd>{s.signer}</dd></>)}
-                      {s.certificate?.subject && (<><dt>Certificate</dt><dd>{s.certificate.subject}{s.certificate.self_signed ? " (self-signed)" : ""}</dd></>)}
-                      {s.certificate?.issuer && !s.certificate.self_signed && (<><dt>Issued by</dt><dd>{s.certificate.issuer}</dd></>)}
-                      {s.date && (<><dt>Signed</dt><dd>{s.date}</dd></>)}
-                      {s.reason && (<><dt>Reason</dt><dd>{s.reason}</dd></>)}
-                      {s.location && (<><dt>Location</dt><dd>{s.location}</dd></>)}
-                      {s.certify != null && CERTIFY_LABEL[s.certify] && (<><dt>Certification</dt><dd>{CERTIFY_LABEL[s.certify]}</dd></>)}
+                      {s.signer && (<><dt>{t("Signer")}</dt><dd>{s.signer}</dd></>)}
+                      {s.certificate?.subject && (<><dt>{t("Certificate")}</dt><dd>{s.certificate.subject}{s.certificate.self_signed ? " " + t("(self-signed)") : ""}</dd></>)}
+                      {s.certificate?.issuer && !s.certificate.self_signed && (<><dt>{t("Issued by")}</dt><dd>{s.certificate.issuer}</dd></>)}
+                      {s.date && (<><dt>{t("Signed")}</dt><dd>{s.date}</dd></>)}
+                      {s.reason && (<><dt>{t("Reason")}</dt><dd>{s.reason}</dd></>)}
+                      {s.location && (<><dt>{t("Location")}</dt><dd>{s.location}</dd></>)}
+                      {s.certify != null && CERTIFY_LABEL[s.certify] && (<><dt>{t("Certification")}</dt><dd>{t(CERTIFY_LABEL[s.certify])}</dd></>)}
                     </dl>
                   )}
 
                   {s.signed && s.modification && (
-                    <p className={`sig-mod sig-mod--${s.modification}`}>{MOD_LABEL[s.modification] ?? s.modification}</p>
+                    <p className={`sig-mod sig-mod--${s.modification}`}>{t(MOD_LABEL[s.modification] ?? s.modification)}</p>
                   )}
 
                   {s.details && s.details.length > 0 && (

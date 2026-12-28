@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { Button, Field, IconButton, Select, TextField } from "@forkable-co/ui";
 import { api, compareWith, compareUpload, CommandFailed, type CompareResult, type DocumentSummary } from "./api";
 import { Icon } from "./Icon";
+import { t, tn } from "./i18n";
 
 export type ComparePanelProps = {
   docId: string;
@@ -51,11 +52,11 @@ export function ComparePanel({ docId, docTitle, onOpenDoc, onClose }: ComparePan
     setBusy(true);
     setError(null);
     try {
-      const t = title.trim() || undefined;
-      const res = source === "library" ? await compareWith(docId, otherId, t) : await compareUpload(docId, file!, t);
+      const rtitle = title.trim() || undefined;
+      const res = source === "library" ? await compareWith(docId, otherId, rtitle) : await compareUpload(docId, file!, rtitle);
       setResult(res);
     } catch (e) {
-      setError(e instanceof CommandFailed ? e.message : "Compare failed.");
+      setError(e instanceof CommandFailed ? e.message : t("Compare failed."));
     } finally {
       setBusy(false);
     }
@@ -68,10 +69,10 @@ export function ComparePanel({ docId, docTitle, onOpenDoc, onClose }: ComparePan
   }
 
   return (
-    <aside className="side cmp" aria-label="Compare documents">
+    <aside className="side cmp" aria-label={t("Compare documents")}>
       <div className="side-head">
-        <h2>Compare</h2>
-        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+        <h2>{t("Compare")}</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label={t("Close")} onClick={onClose} />
       </div>
 
       {result ? (
@@ -79,18 +80,19 @@ export function ComparePanel({ docId, docTitle, onOpenDoc, onClose }: ComparePan
       ) : (
         <>
           <p className="cmp-intro">
-            Compare <strong>{docTitle}</strong> (newer) against an older revision. The result is a new PDF with each change marked as a comment.
+            {t("Compare")} <strong>{docTitle}</strong>{" "}
+            {t("(newer) against an older revision. The result is a new PDF with each change marked as a comment.")}
           </p>
 
-          <Field label="Older revision">
+          <Field label={t("Older revision")}>
             {() => (
               <Select
-                ariaLabel="Where the older revision comes from"
+                ariaLabel={t("Where the older revision comes from")}
                 value={source}
                 onChange={(s) => setSource(s as Source)}
                 options={[
-                  { value: "library", label: "From your documents" },
-                  { value: "upload", label: "Upload a PDF…" },
+                  { value: "library", label: t("From your documents") },
+                  { value: "upload", label: t("Upload a PDF…") },
                 ]}
               />
             )}
@@ -98,14 +100,14 @@ export function ComparePanel({ docId, docTitle, onOpenDoc, onClose }: ComparePan
 
           {source === "library" ? (
             others == null ? (
-              <p className="empty">Loading…</p>
+              <p className="empty">{t("Loading…")}</p>
             ) : others.length === 0 ? (
-              <p className="empty">No other documents to compare against.</p>
+              <p className="empty">{t("No other documents to compare against.")}</p>
             ) : (
-              <Field label="Compare against">
+              <Field label={t("Compare against")}>
                 {() => (
                   <Select
-                    ariaLabel="The older document to compare against"
+                    ariaLabel={t("The older document to compare against")}
                     value={otherId}
                     onChange={setOtherId}
                     options={others.map((d) => ({ value: d.id, label: d.title }))}
@@ -114,24 +116,24 @@ export function ComparePanel({ docId, docTitle, onOpenDoc, onClose }: ComparePan
               </Field>
             )
           ) : (
-            <Field label="Older PDF file">
+            <Field label={t("Older PDF file")}>
               {() => (
                 <label className="cmp-file">
                   <input type="file" accept="application/pdf,.pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-                  <span>{file ? file.name : "Choose a PDF…"}</span>
+                  <span>{file ? file.name : t("Choose a PDF…")}</span>
                 </label>
               )}
             </Field>
           )}
 
-          <Field label="Result title (optional)">
-            {(p) => <TextField {...p} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={`Compare: ${docTitle}`} />}
+          <Field label={t("Result title (optional)")}>
+            {(p) => <TextField {...p} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("Compare: {title}", { title: docTitle })} />}
           </Field>
 
           {error && <p className="cmp-error" role="alert">{error}</p>}
 
           <Button variant="primary" loading={busy} disabled={!canRun || busy} onClick={run}>
-            Compare
+            {t("Compare")}
           </Button>
         </>
       )}
@@ -145,27 +147,28 @@ function ResultView({ result, onOpen, onAgain }: { result: CompareResult; onOpen
     <div className="cmp-result">
       {result.identical ? (
         <p className="cmp-same">
-          <Icon name="check" /> The two revisions have identical text.
+          <Icon name="check" /> {t("The two revisions have identical text.")}
         </p>
       ) : (
         <>
           <p className="cmp-count">
-            <strong>{total}</strong> change{total === 1 ? "" : "s"} · {result.comments} comment{result.comments === 1 ? "" : "s"} drawn
+            <strong>{total}</strong> {tn("change", "changes", total)} · {result.comments}{" "}
+            {tn("comment", "comments", result.comments)} {t("drawn")}
           </p>
           <ul className="cmp-stats">
-            <li><span className="cmp-dot cmp-ins" /> {result.inserted} inserted</li>
-            <li><span className="cmp-dot cmp-del" /> {result.deleted} deleted</li>
-            <li><span className="cmp-dot cmp-rep" /> {result.replaced} replaced</li>
+            <li><span className="cmp-dot cmp-ins" /> {t("{n} inserted", { n: result.inserted })}</li>
+            <li><span className="cmp-dot cmp-del" /> {t("{n} deleted", { n: result.deleted })}</li>
+            <li><span className="cmp-dot cmp-rep" /> {t("{n} replaced", { n: result.replaced })}</li>
           </ul>
           <p className="cmp-words">
-            {result.old_words} → {result.new_words} words
+            {t("{old} → {new} words", { old: result.old_words, new: result.new_words })}
           </p>
         </>
       )}
-      <p className="cmp-saved">Saved as “{result.title}”.</p>
+      <p className="cmp-saved">{t("Saved as “{title}”.", { title: result.title })}</p>
       <div className="cmp-actions">
-        <Button variant="primary" onClick={onOpen}>Open result</Button>
-        <Button variant="ghost" onClick={onAgain}>Compare again</Button>
+        <Button variant="primary" onClick={onOpen}>{t("Open result")}</Button>
+        <Button variant="ghost" onClick={onAgain}>{t("Compare again")}</Button>
       </div>
     </div>
   );

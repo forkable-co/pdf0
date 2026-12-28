@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { LocaleProvider } from "./i18n";
 // Brand type system, bundled (self-hosted, no external request): IBM Plex Sans
 // for UI text, IBM Plex Mono for labels/metadata, Archivo for the wordmark and
 // display headings — the care0-family typography, shared with word0 and grid0.
@@ -24,6 +25,8 @@ import "./app.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <LocaleProvider>
+      <App />
+    </LocaleProvider>
   </StrictMode>,
 );

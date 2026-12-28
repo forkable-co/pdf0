@@ -14,6 +14,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Checkbox, Chip, Dialog, Field, IconButton, Select, Spinner, TextField, Textarea } from "@forkable-co/ui";
 import { catalogue, readTool, runTool, CommandFailed, type EngineTool, type JsonSchema, type ToolOutcome } from "./api";
 import { Icon } from "./Icon";
+import { t } from "./i18n";
 
 /** Friendly category for a tool, from its name prefix. */
 const CATEGORY: Record<string, string> = {
@@ -75,44 +76,44 @@ export function ToolExplorer({ docId, version, currentPage, onClose, onDidWrite 
   }, [tools, q]);
 
   return (
-    <aside className="side side--wide tx" aria-label="All engine tools">
+    <aside className="side side--wide tx" aria-label={t("All engine tools")}>
       <div className="side-head">
-        <h2>All tools</h2>
-        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+        <h2>{t("All tools")}</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label={t("Close")} onClick={onClose} />
       </div>
-      <p className="tx-sub">Every engine operation available here, from the live catalogue. Curated buttons cover the common ones; this covers them all.</p>
-      <Field label="Search tools">
+      <p className="tx-sub">{t("Every engine operation available here, from the live catalogue. Curated buttons cover the common ones; this covers them all.")}</p>
+      <Field label={t("Search tools")}>
         {(p) => <TextField {...p} value={q} onChange={(e) => setQ(e.target.value)} placeholder="rotate, redact, bookmark…" />}
       </Field>
 
       {error ? (
-        <p className="empty" role="alert">Couldn't load the tool catalogue.</p>
+        <p className="empty" role="alert">{t("Couldn't load the tool catalogue.")}</p>
       ) : !tools ? (
-        <p className="tx-loading"><Spinner size={16} /> Loading catalogue…</p>
+        <p className="tx-loading"><Spinner size={16} /> {t("Loading catalogue…")}</p>
       ) : groups.length === 0 ? (
-        <p className="empty">No tool matches “{q}”.</p>
+        <p className="empty">{t("No tool matches “{q}”.", { q })}</p>
       ) : (
         <div className="tx-list">
           {groups.map((g) => (
             <section key={g.cat} className="tx-cat">
-              <h3 className="tx-cat-name">{g.cat}</h3>
+              <h3 className="tx-cat-name">{t(g.cat)}</h3>
               <ul>
-                {g.tools.map((t) => (
-                  <li key={t.name}>
+                {g.tools.map((tool) => (
+                  <li key={tool.name}>
                     <button
                       className="tx-tool"
-                      disabled={t.needs_file}
-                      title={t.needs_file ? "Needs a local file — not available in the hosted app" : t.description}
-                      onClick={() => setSelected(t)}
+                      disabled={tool.needs_file}
+                      title={tool.needs_file ? t("Needs a local file — not available in the hosted app") : tool.description}
+                      onClick={() => setSelected(tool)}
                     >
                       <span className="tx-tool-main">
-                        <span className="tx-tool-title">{t.title}</span>
-                        <span className="tx-tool-name">{t.name}</span>
+                        <span className="tx-tool-title">{tool.title}</span>
+                        <span className="tx-tool-name">{tool.name}</span>
                       </span>
                       <span className="tx-badges">
-                        {t.needs_file && <Chip tone="muted">needs a file</Chip>}
-                        {!t.needs_file && t.read_only && <Chip tone="accent">read</Chip>}
-                        {!t.needs_file && t.destructive && <Chip tone="danger">destructive</Chip>}
+                        {tool.needs_file && <Chip tone="muted">{t("needs a file")}</Chip>}
+                        {!tool.needs_file && tool.read_only && <Chip tone="accent">{t("read")}</Chip>}
+                        {!tool.needs_file && tool.destructive && <Chip tone="danger">{t("destructive")}</Chip>}
                       </span>
                     </button>
                   </li>
@@ -149,34 +150,34 @@ function fields(schema: JsonSchema): [string, JsonSchema][] {
 function coerce(spec: JsonSchema, raw: string): { value?: unknown; omit?: boolean; error?: string } {
   const text = raw.trim();
   if (text === "") return { omit: true };
-  const t = spec.type;
+  const ty = spec.type;
   if (spec.enum) return { value: text };
-  if (t === "integer" || t === "number") {
+  if (ty === "integer" || ty === "number") {
     const n = Number(text);
-    if (!Number.isFinite(n)) return { error: "Enter a number." };
-    if (t === "integer" && !Number.isInteger(n)) return { error: "Enter a whole number." };
+    if (!Number.isFinite(n)) return { error: t("Enter a number.") };
+    if (ty === "integer" && !Number.isInteger(n)) return { error: t("Enter a whole number.") };
     return { value: n };
   }
-  if (t === "array") {
+  if (ty === "array") {
     const it = spec.items?.type;
     if (it === "integer" || it === "number") {
       const parts = text.split(/[\s,]+/).filter(Boolean).map(Number);
-      if (parts.some((n) => !Number.isFinite(n))) return { error: "A comma-separated list of numbers." };
+      if (parts.some((n) => !Number.isFinite(n))) return { error: t("A comma-separated list of numbers.") };
       return { value: parts };
     }
     try {
       const v = JSON.parse(text);
-      if (!Array.isArray(v)) return { error: "Enter a JSON array." };
+      if (!Array.isArray(v)) return { error: t("Enter a JSON array.") };
       return { value: v };
     } catch {
-      return { error: "Invalid JSON." };
+      return { error: t("Invalid JSON.") };
     }
   }
-  if (t === "object") {
+  if (ty === "object") {
     try {
       return { value: JSON.parse(text) };
     } catch {
-      return { error: "Invalid JSON." };
+      return { error: t("Invalid JSON.") };
     }
   }
   return { value: text };
@@ -236,7 +237,7 @@ function ToolForm({
       const r = coerce(spec, strs[name] ?? "");
       if (r.error) nextErrs[name] = r.error;
       else if (r.omit) {
-        if (required.has(name)) nextErrs[name] = "Required.";
+        if (required.has(name)) nextErrs[name] = t("Required.");
       } else params[name] = r.value;
     }
     setErrs(nextErrs);
@@ -252,7 +253,7 @@ function ToolForm({
       setOutcome(out);
       if (!tool.read_only && out.changed) onDidWrite(out.version);
     } catch (e) {
-      setFailed(e instanceof CommandFailed ? e.message : "The command could not be run.");
+      setFailed(e instanceof CommandFailed ? e.message : t("The command could not be run."));
     } finally {
       setBusy(false);
     }
@@ -270,7 +271,7 @@ function ToolForm({
       );
     }
     const label = humanize(name) + (required.has(name) ? " *" : "");
-    const hint = spec.description || (isNumberArray(spec) ? "Comma-separated numbers" : wantsTextarea(spec) ? "JSON" : undefined);
+    const hint = spec.description || (isNumberArray(spec) ? t("Comma-separated numbers") : wantsTextarea(spec) ? t("JSON") : undefined);
     const set = (v: string) => setStrs((s) => ({ ...s, [name]: v }));
     return (
       <Field key={name} label={label} hint={hint} error={errs[name]}>
@@ -280,7 +281,7 @@ function ToolForm({
               {...p}
               value={strs[name] ?? ""}
               onChange={set}
-              placeholder="Choose…"
+              placeholder={t("Choose…")}
               options={spec.enum.map((v) => ({ value: String(v), label: String(v) }))}
             />
           ) : wantsTextarea(spec) ? (
@@ -304,12 +305,12 @@ function ToolForm({
       onOpenChange={(o) => !o && onClose()}
       size="md"
       title={tool.title}
-      description={<span className="tx-form-name">{tool.name}{tool.read_only ? " · read-only" : ""}</span>}
+      description={<span className="tx-form-name">{tool.name}{tool.read_only ? " · " + t("read-only") : ""}</span>}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>Close</Button>
+          <Button variant="ghost" onClick={onClose}>{t("Close")}</Button>
           <Button variant="primary" loading={busy} onClick={run}>
-            {tool.read_only ? "Run" : "Apply"}
+            {tool.read_only ? t("Run") : t("Apply")}
           </Button>
         </>
       }
@@ -317,15 +318,15 @@ function ToolForm({
       <div className="tx-form">
         <p className="tx-desc">{tool.description}</p>
         {tool.destructive && (
-          <p className="tx-warn" role="note"><Icon name="info" /> This can remove content and cannot be undone from here.</p>
+          <p className="tx-warn" role="note"><Icon name="info" /> {t("This can remove content and cannot be undone from here.")}</p>
         )}
-        {props.length === 0 && <p className="tx-hint">No parameters.</p>}
+        {props.length === 0 && <p className="tx-hint">{t("No parameters.")}</p>}
         {props.map(([name, spec]) => control(name, spec))}
 
         {failed && <p className="tx-result tx-result--warn" role="alert">{failed}</p>}
         {outcome && (
           <div className={`tx-result ${outcome.ok ? "" : "tx-result--warn"}`} role="status">
-            <strong>{outcome.ok ? (tool.read_only ? "Result" : outcome.changed ? "Applied — document updated." : "Ran — no change.") : "The engine refused this:"}</strong>
+            <strong>{outcome.ok ? (tool.read_only ? t("Result") : outcome.changed ? t("Applied — document updated.") : t("Ran — no change.")) : t("The engine refused this:")}</strong>
             {outcome.message && <p>{outcome.message}</p>}
             {outcome.result != null && <pre className="tx-json">{JSON.stringify(outcome.result, null, 2)}</pre>}
           </div>

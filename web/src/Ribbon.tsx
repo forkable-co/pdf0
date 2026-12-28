@@ -9,6 +9,7 @@
 import { Menu, Tabs, ToolbarButton } from "@forkable-co/ui";
 import { Icon } from "./Icon";
 import { RIBBON, type RibbonItem, type ToolMode } from "./ribbonLayout";
+import { t } from "./i18n";
 
 /** Extra payload a click carries: a dropdown choice's params, or a download
  *  format. Plain clicks pass nothing. */
@@ -39,7 +40,7 @@ function needsDoc(item: RibbonItem): boolean {
 }
 
 export function Ribbon({ tab, onTab, mode, busy, hasDoc, ocrEnabled = true, onRun }: RibbonProps) {
-  const active = RIBBON.find((t) => t.name === tab) ?? RIBBON[0];
+  const active = RIBBON.find((rt) => rt.name === tab) ?? RIBBON[0];
   // Hide deployment-gated buttons (today: OCR) and any group left empty by that.
   const groups = active.groups
     .map((g) => ({ ...g, items: g.items.filter((it) => ocrEnabled || !(it.kind === "action" && it.action === "ocr")) }))
@@ -50,7 +51,7 @@ export function Ribbon({ tab, onTab, mode, busy, hasDoc, ocrEnabled = true, onRu
     const common = {
       big: item.big,
       size: (item.big ? "md" : "sm") as "md" | "sm",
-      label: item.label,
+      label: t(item.label),
       disabled,
       className: "rb-btn",
     };
@@ -65,14 +66,14 @@ export function Ribbon({ tab, onTab, mode, busy, hasDoc, ocrEnabled = true, onRu
           <Menu.Trigger
             render={
               <ToolbarButton {...common} icon={icon(item.icon, item.big)} hasMenu>
-                {item.label}
+                {t(item.label)}
               </ToolbarButton>
             }
           />
           <Menu.Content>
             {choices.map((c) => (
               <Menu.Item key={c.label} icon={c.icon ? <Icon name={c.icon} /> : undefined} onClick={c.onClick}>
-                {c.label}
+                {t(c.label)}
               </Menu.Item>
             ))}
           </Menu.Content>
@@ -83,7 +84,7 @@ export function Ribbon({ tab, onTab, mode, busy, hasDoc, ocrEnabled = true, onRu
     const pressed = item.kind === "mode" ? mode === item.mode : undefined;
     return (
       <ToolbarButton key={item.label} {...common} icon={icon(item.icon, item.big)} pressed={pressed} onClick={() => onRun(item)}>
-        {item.label}
+        {t(item.label)}
       </ToolbarButton>
     );
   };
@@ -93,16 +94,16 @@ export function Ribbon({ tab, onTab, mode, busy, hasDoc, ocrEnabled = true, onRu
       <Tabs
         className="ribbon-tabs"
         variant="line"
-        label="Ribbon tabs"
+        label={t("Ribbon tabs")}
         value={active.name}
         onValueChange={onTab}
-        items={RIBBON.map((t) => ({ value: t.name, label: t.name }))}
+        items={RIBBON.map((rt) => ({ value: rt.name, label: t(rt.name) }))}
       />
       <div className="ribbon-groups">
         {groups.map((g) => (
           <div className="ribbon-group" key={g.name}>
             <div className="ribbon-group-items">{g.items.map(button)}</div>
-            <div className="ribbon-group-name">{g.name}</div>
+            <div className="ribbon-group-name">{t(g.name)}</div>
           </div>
         ))}
       </div>
