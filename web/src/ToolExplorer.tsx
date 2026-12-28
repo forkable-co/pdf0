@@ -83,7 +83,7 @@ export function ToolExplorer({ docId, version, currentPage, onClose, onDidWrite 
       </div>
       <p className="tx-sub">{t("Every engine operation available here, from the live catalogue. Curated buttons cover the common ones; this covers them all.")}</p>
       <Field label={t("Search tools")}>
-        {(p) => <TextField {...p} value={q} onChange={(e) => setQ(e.target.value)} placeholder="rotate, redact, bookmark…" />}
+        {(p) => <TextField {...p} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("rotate, redact, bookmark…")} />}
       </Field>
 
       {error ? (

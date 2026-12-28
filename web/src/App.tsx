@@ -52,7 +52,7 @@ const THUMB_DPI = 36;
 function Wordmark() {
   return (
     <span className="brand-mark">
-      pdf0
+      pdf0 {/* i18n-ignore: brand wordmark */}
       <span className="brand-dot" aria-hidden>
         .
       </span>
@@ -270,7 +270,7 @@ function Library({
                   <span className="doclist-title">{d.title}</span>
                   <span className="doclist-meta">
                     {tn("{n} page", "{n} pages", d.page_count, { n: d.page_count })} ·{" "}
-                    {(d.byte_len / 1024).toFixed(0)} KB
+                    {(d.byte_len / 1024).toFixed(0)} {t("KB")}
                   </span>
                 </span>
               </button>
