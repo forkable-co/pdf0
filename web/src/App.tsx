@@ -278,7 +278,68 @@ function Library({
           ))}
         </ul>
       )}
+      <SuiteLibrary />
     </main>
+  );
+}
+
+type SuiteDoc = { id: string; title: string; created_at: string };
+
+// The shared suite document library (file0), surfaced inside pdf0 so you can act on
+// documents that live in the content plane — not just pdf0's own. Rendering a
+// document runs the doc.render capability (pdf0 reads its source from file0 and
+// writes a `pdf` rendition back onto the same file0 document). The section is hidden
+// when file0 isn't reachable or the session carries no suite token.
+function SuiteLibrary() {
+  const [items, setItems] = useState<SuiteDoc[] | null>(null);
+  const [note, setNote] = useState<string>("");
+
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch("/v1/file0/documents", { credentials: "include" });
+      setItems(r.ok ? ((await r.json()) as SuiteDoc[]) : []);
+    } catch {
+      setItems([]);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function render(id: string) {
+    setNote(t("Rendering…"));
+    try {
+      const r = await fetch(`/v1/file0/documents/${id}/render`, {
+        method: "POST",
+        credentials: "include",
+      });
+      setNote(r.ok ? t("Rendered a PDF into the suite library.") : t("Render failed."));
+    } catch {
+      setNote(t("Render failed."));
+    }
+  }
+
+  if (!items || items.length === 0) return null;
+  return (
+    <section className="library-suite">
+      <h2>{t("Suite library (file0)")}</h2>
+      {note && <p className="empty">{note}</p>}
+      <ul className="doclist">
+        {items.map((d) => (
+          <li key={d.id}>
+            <span className="doclist-open" aria-hidden="true">
+              <Icon name="doc" className="doclist-ic" />
+              <span className="doclist-main">
+                <span className="doclist-title">{d.title}</span>
+              </span>
+            </span>
+            <Button variant="ghost" onClick={() => void render(d.id)}>
+              {t("Render to PDF")}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
