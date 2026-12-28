@@ -44,6 +44,19 @@ import { t, tn } from "./i18n";
  *  from id0 entitlements (a follow-up — see the platform identity docs). */
 const APPS: SuiteApp[] = [{ key: "pdf0", name: "pdf0", href: "/app/" }];
 
+// When pdf0 runs inside the suite shell (the gateway renders it in an iframe), the
+// shell already provides the suite header + app switcher + account menu; rendering
+// our own would stack a second header (the "janky double shell"). Detect embedding
+// and suppress ours. Standalone pdf0 (its own login, no shell) still shows it.
+const EMBEDDED = (() => {
+  try {
+    return window.self !== window.top;
+  } catch {
+    // Cross-origin access to window.top throws — that only happens when embedded.
+    return true;
+  }
+})();
+
 const RENDER_DPI = 150;
 const THUMB_DPI = 36;
 
@@ -212,14 +225,16 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
 
   return (
     <div className="app">
-      <SuiteHeader
-        product=""
-        brand={<Wordmark />}
-        apps={APPS}
-        current="pdf0"
-        user={{ name: email || t("Account"), email: email || undefined }}
-        onSignOut={signOut}
-      />
+      {!EMBEDDED && (
+        <SuiteHeader
+          product=""
+          brand={<Wordmark />}
+          apps={APPS}
+          current="pdf0"
+          user={{ name: email || t("Account"), email: email || undefined }}
+          onSignOut={signOut}
+        />
+      )}
       {openDoc ? (
         <Editor
           key={openDoc.id}
