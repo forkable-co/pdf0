@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button, Field, IconButton, TextField } from "@forkable-co/ui";
 import { readTool, runTool, CommandFailed } from "./api";
 import { Icon } from "./Icon";
+import { t } from "./i18n";
 
 type Bookmark = {
   path: number[];
@@ -57,7 +58,7 @@ export function BookmarksPanel({ docId, version, currentPage, pageCount, onJump,
       setTree(await loadBookmarks(docId));
       setError(null);
     } catch {
-      setError("Couldn't load bookmarks.");
+      setError(t("Couldn't load bookmarks."));
     }
   }, [docId]);
 
@@ -72,13 +73,13 @@ export function BookmarksPanel({ docId, version, currentPage, pageCount, onJump,
       setError(null);
       try {
         const out = await runTool(docId, tool, params, version);
-        if (!out.ok) setError(out.message ?? "The engine refused that.");
+        if (!out.ok) setError(out.message ?? t("The engine refused that."));
         else {
           if (out.changed) onDidWrite(out.version);
           await reload();
         }
       } catch (e) {
-        setError(e instanceof CommandFailed ? e.message : "The command could not be run.");
+        setError(e instanceof CommandFailed ? e.message : t("The command could not be run."));
       } finally {
         setBusy(false);
       }
@@ -105,9 +106,9 @@ export function BookmarksPanel({ docId, version, currentPage, pageCount, onJump,
               className="bm-edit"
               onSubmit={(e) => {
                 e.preventDefault();
-                const t = editing!.title.trim();
+                const nt = editing!.title.trim();
                 setEditing(null);
-                if (t && t !== b.title) write("bookmark_rename", { path: b.path, title: t });
+                if (nt && nt !== b.title) write("bookmark_rename", { path: b.path, title: nt });
               }}
             >
               <TextField
@@ -116,23 +117,23 @@ export function BookmarksPanel({ docId, version, currentPage, pageCount, onJump,
                 onChange={(ev) => setEditing({ path: b.path, title: ev.target.value })}
                 onKeyDown={(ev) => ev.key === "Escape" && setEditing(null)}
               />
-              <IconButton size="sm" type="submit" icon={<Icon name="apply" />} label="Save title" />
+              <IconButton size="sm" type="submit" icon={<Icon name="apply" />} label={t("Save title")} />
             </form>
           ) : (
             <>
               <button
                 className="bm-title"
                 disabled={b.page == null}
-                title={b.page != null ? `Go to page ${b.page}` : "No target page"}
+                title={b.page != null ? t("Go to page {n}", { n: b.page }) : t("No target page")}
                 onClick={() => b.page != null && onJump(b.page)}
               >
                 <Icon name="bookmark" className="bm-ic" />
-                <span className="bm-text">{b.title || "(untitled)"}</span>
-                {b.page != null && <span className="bm-page">p.{b.page}</span>}
+                <span className="bm-text">{b.title || t("(untitled)")}</span>
+                {b.page != null && <span className="bm-page">{t("p.{n}", { n: b.page })}</span>}
               </button>
               <span className="bm-actions">
-                <IconButton size="sm" icon={<Icon name="addText" />} label={`Rename ${b.title}`} disabled={busy} onClick={() => setEditing({ path: b.path, title: b.title })} />
-                <IconButton size="sm" icon={<Icon name="trash" />} label={`Delete ${b.title}`} disabled={busy} onClick={() => write("bookmark_delete", { path: b.path })} />
+                <IconButton size="sm" icon={<Icon name="addText" />} label={t("Rename {title}", { title: b.title })} disabled={busy} onClick={() => setEditing({ path: b.path, title: b.title })} />
+                <IconButton size="sm" icon={<Icon name="trash" />} label={t("Delete {title}", { title: b.title })} disabled={busy} onClick={() => write("bookmark_delete", { path: b.path })} />
               </span>
             </>
           )}
@@ -143,26 +144,26 @@ export function BookmarksPanel({ docId, version, currentPage, pageCount, onJump,
   }
 
   return (
-    <aside className="side bm" aria-label="Bookmarks">
+    <aside className="side bm" aria-label={t("Bookmarks")}>
       <div className="side-head">
-        <h2>Bookmarks</h2>
-        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+        <h2>{t("Bookmarks")}</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label={t("Close")} onClick={onClose} />
       </div>
 
       <form className="bm-add" onSubmit={add}>
-        <Field label="New bookmark">{(p) => <TextField {...p} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title" />}</Field>
+        <Field label={t("New bookmark")}>{(p) => <TextField {...p} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("Title")} />}</Field>
         <div className="bm-add-row">
-          <Field label="Page">{(p) => <TextField {...p} type="number" min={1} max={pageCount} value={page} onChange={(e) => setPage(e.target.value)} />}</Field>
-          <Button type="submit" variant="primary" loading={busy} disabled={!title.trim()}>Add</Button>
+          <Field label={t("Page")}>{(p) => <TextField {...p} type="number" min={1} max={pageCount} value={page} onChange={(e) => setPage(e.target.value)} />}</Field>
+          <Button type="submit" variant="primary" loading={busy} disabled={!title.trim()}>{t("Add")}</Button>
         </div>
       </form>
 
       {error && <p className="bm-error" role="alert">{error}</p>}
 
       {tree == null ? (
-        <p className="empty">Loading…</p>
+        <p className="empty">{t("Loading…")}</p>
       ) : tree.length === 0 ? (
-        <p className="empty">No bookmarks yet.</p>
+        <p className="empty">{t("No bookmarks yet.")}</p>
       ) : (
         <ul className="bm-tree">{tree.map(renderNode)}</ul>
       )}

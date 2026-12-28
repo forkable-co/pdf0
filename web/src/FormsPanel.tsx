@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Checkbox, Field, IconButton, Select, TextField } from "@forkable-co/ui";
 import { readTool, runTool, CommandFailed } from "./api";
 import { Icon } from "./Icon";
+import { t } from "./i18n";
 
 type FormField = {
   name: string;
@@ -65,7 +66,7 @@ export function FormsPanel({ docId, version, onJump, onClose, onDidWrite }: Form
       }
       setEdits(seed);
     } catch {
-      setError("Couldn't load form fields.");
+      setError(t("Couldn't load form fields."));
     }
   }, [docId]);
 
@@ -82,13 +83,13 @@ export function FormsPanel({ docId, version, onJump, onClose, onDidWrite }: Form
     setError(null);
     try {
       const out = await runTool(docId, "form_fill", { values }, version);
-      if (!out.ok) setError(out.message ?? "The engine refused that.");
+      if (!out.ok) setError(out.message ?? t("The engine refused that."));
       else {
         if (out.changed) onDidWrite(out.version);
         await reload();
       }
     } catch (e) {
-      setError(e instanceof CommandFailed ? e.message : "The command could not be run.");
+      setError(e instanceof CommandFailed ? e.message : t("The command could not be run."));
     } finally {
       setBusy(false);
     }
@@ -102,7 +103,7 @@ export function FormsPanel({ docId, version, onJump, onClose, onDidWrite }: Form
       if (out.ok && out.changed) onDidWrite(out.version);
       await reload();
     } catch (e) {
-      setError(e instanceof CommandFailed ? e.message : "The command could not be run.");
+      setError(e instanceof CommandFailed ? e.message : t("The command could not be run."));
     } finally {
       setBusy(false);
     }
@@ -115,7 +116,7 @@ export function FormsPanel({ docId, version, onJump, onClose, onDidWrite }: Form
         {f.name}
         {f.required ? " *" : ""}
         {f.page != null && (
-          <button type="button" className="fm-page" onClick={() => onJump(f.page!)} title={`Go to page ${f.page}`}>p.{f.page}</button>
+          <button type="button" className="fm-page" onClick={() => onJump(f.page!)} title={t("Go to page {n}", { n: f.page! })}>{t("p.{n}", { n: f.page })}</button>
         )}
       </span>
     );
@@ -123,7 +124,7 @@ export function FormsPanel({ docId, version, onJump, onClose, onDidWrite }: Form
       return (
         <div key={f.name} className="fm-field">
           {labelNode}
-          <p className="fm-ro">{f.type === "signature" ? "Signature field" : f.type === "button" ? "Button" : String(f.value ?? "—")}</p>
+          <p className="fm-ro">{f.type === "signature" ? t("Signature field") : f.type === "button" ? t("Button") : String(f.value ?? "—")}</p>
         </div>
       );
     }
@@ -142,7 +143,7 @@ export function FormsPanel({ docId, version, onJump, onClose, onDidWrite }: Form
               {...p}
               value={typeof edits[f.name] === "string" ? (edits[f.name] as string) : ""}
               onChange={(v) => setEdits((e) => ({ ...e, [f.name]: v }))}
-              placeholder="Choose…"
+              placeholder={t("Choose…")}
               options={f.options!.map((o) => ({ value: o, label: o }))}
             />
           )}
@@ -157,24 +158,24 @@ export function FormsPanel({ docId, version, onJump, onClose, onDidWrite }: Form
   };
 
   return (
-    <aside className="side fm" aria-label="Form fields">
+    <aside className="side fm" aria-label={t("Form fields")}>
       <div className="side-head">
-        <h2>Form</h2>
-        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+        <h2>{t("Form")}</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label={t("Close")} onClick={onClose} />
       </div>
 
       {error && <p className="fm-error" role="alert">{error}</p>}
 
       {fields == null ? (
-        <p className="empty">Loading…</p>
+        <p className="empty">{t("Loading…")}</p>
       ) : fields.length === 0 ? (
-        <p className="empty">This document has no interactive form fields.</p>
+        <p className="empty">{t("This document has no interactive form fields.")}</p>
       ) : (
         <>
           <div className="fm-fields">{fields.map(control)}</div>
           <div className="fm-actions">
-            <Button variant="ghost" onClick={reset} loading={busy} disabled={!fields.length}>Reset</Button>
-            <Button variant="primary" onClick={fill} loading={busy} disabled={!editable.length}>Fill form</Button>
+            <Button variant="ghost" onClick={reset} loading={busy} disabled={!fields.length}>{t("Reset")}</Button>
+            <Button variant="primary" onClick={fill} loading={busy} disabled={!editable.length}>{t("Fill form")}</Button>
           </div>
         </>
       )}

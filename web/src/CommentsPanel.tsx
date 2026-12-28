@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button, Field, IconButton, Select, TextField, Textarea } from "@forkable-co/ui";
 import { readTool, runTool, CommandFailed } from "./api";
 import { Icon } from "./Icon";
+import { t } from "./i18n";
 
 type Reply = { contents?: string; text?: string; author?: string; status?: string };
 type Comment = {
@@ -58,7 +59,7 @@ export function CommentsPanel({ docId, version, currentPage, onJump, onClose, on
       setComments(await loadComments(docId));
       setError(null);
     } catch {
-      setError("Couldn't load comments.");
+      setError(t("Couldn't load comments."));
     }
   }, [docId]);
 
@@ -72,14 +73,14 @@ export function CommentsPanel({ docId, version, currentPage, onJump, onClose, on
       setError(null);
       try {
         const out = await runTool(docId, tool, params, version);
-        if (!out.ok) setError(out.message ?? "The engine refused that.");
+        if (!out.ok) setError(out.message ?? t("The engine refused that."));
         else {
           if (out.changed) onDidWrite(out.version);
           await reload();
         }
         return out.ok;
       } catch (e) {
-        setError(e instanceof CommandFailed ? e.message : "The command could not be run.");
+        setError(e instanceof CommandFailed ? e.message : t("The command could not be run."));
         return false;
       } finally {
         setBusy(false);
@@ -107,25 +108,25 @@ export function CommentsPanel({ docId, version, currentPage, onJump, onClose, on
   }
 
   return (
-    <aside className="side cm" aria-label="Comments">
+    <aside className="side cm" aria-label={t("Comments")}>
       <div className="side-head">
-        <h2>Comments</h2>
-        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+        <h2>{t("Comments")}</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label={t("Close")} onClick={onClose} />
       </div>
 
       <form className="cm-add" onSubmit={addNote}>
-        <Field label={`New note on page ${currentPage}`}>
-          {(p) => <Textarea {...p} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Write a note…" />}
+        <Field label={t("New note on page {n}", { n: currentPage })}>
+          {(p) => <Textarea {...p} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Write a note…")} />}
         </Field>
-        <Button type="submit" variant="primary" loading={busy} disabled={!note.trim()}>Add note</Button>
+        <Button type="submit" variant="primary" loading={busy} disabled={!note.trim()}>{t("Add note")}</Button>
       </form>
 
       {error && <p className="cm-error" role="alert">{error}</p>}
 
       {comments == null ? (
-        <p className="empty">Loading…</p>
+        <p className="empty">{t("Loading…")}</p>
       ) : comments.length === 0 ? (
-        <p className="empty">No comments yet.</p>
+        <p className="empty">{t("No comments yet.")}</p>
       ) : (
         <ul className="cm-list">
           {comments.map((c, i) => {
@@ -133,11 +134,11 @@ export function CommentsPanel({ docId, version, currentPage, onJump, onClose, on
             return (
               <li key={id || i} className="cm-item">
                 <div className="cm-top">
-                  <button className="cm-jump" disabled={c.page == null} onClick={() => c.page != null && onJump(c.page)} title={c.page != null ? `Go to page ${c.page}` : undefined}>
+                  <button className="cm-jump" disabled={c.page == null} onClick={() => c.page != null && onJump(c.page)} title={c.page != null ? t("Go to page {n}", { n: c.page }) : undefined}>
                     <span className="cm-type">{c.type ?? "comment"}</span>
-                    {c.page != null && <span className="cm-page">p.{c.page}</span>}
+                    {c.page != null && <span className="cm-page">{t("p.{n}", { n: c.page })}</span>}
                   </button>
-                  <IconButton size="sm" icon={<Icon name="trash" />} label="Delete comment" disabled={busy || !id} onClick={() => id && write("comment_delete", { id })} />
+                  <IconButton size="sm" icon={<Icon name="trash" />} label={t("Delete comment")} disabled={busy || !id} onClick={() => id && write("comment_delete", { id })} />
                 </div>
                 {c.author && <p className="cm-author">{c.author}</p>}
                 {(c.contents || c.text) && <p className="cm-text">{c.contents || c.text}</p>}
@@ -145,14 +146,14 @@ export function CommentsPanel({ docId, version, currentPage, onJump, onClose, on
                   <ul className="cm-replies">
                     {c.replies.map((r, ri) => (
                       <li key={ri}>
-                        <span className="cm-reply-author">{r.author || "Reply"}:</span> {r.contents || r.text}
+                        <span className="cm-reply-author">{r.author || t("Reply")}:</span> {r.contents || r.text}
                       </li>
                     ))}
                   </ul>
                 )}
                 <div className="cm-row2">
                   <Select
-                    ariaLabel="Review status"
+                    ariaLabel={t("Review status")}
                     variant="ghost"
                     // The engine reports status capitalised ("Accepted"); match case-insensitively.
                     value={STATUSES.includes((c.status ?? "").toLowerCase()) ? (c.status ?? "").toLowerCase() : "none"}
@@ -160,12 +161,12 @@ export function CommentsPanel({ docId, version, currentPage, onJump, onClose, on
                     disabled={busy || !id}
                     options={STATUSES.map((s) => ({ value: s, label: s }))}
                   />
-                  <Button variant="ghost" size="sm" disabled={busy || !id} onClick={() => setReplyTo(replyTo === id ? null : id)}>Reply</Button>
+                  <Button variant="ghost" size="sm" disabled={busy || !id} onClick={() => setReplyTo(replyTo === id ? null : id)}>{t("Reply")}</Button>
                 </div>
                 {replyTo === id && (
                   <form className="cm-reply-form" onSubmit={(e) => { e.preventDefault(); sendReply(id); }}>
-                    <TextField autoFocus value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder="Reply…" />
-                    <Button type="submit" variant="primary" size="sm" loading={busy} disabled={!replyText.trim()}>Send</Button>
+                    <TextField autoFocus value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder={t("Reply…")} />
+                    <Button type="submit" variant="primary" size="sm" loading={busy} disabled={!replyText.trim()}>{t("Send")}</Button>
                   </form>
                 )}
               </li>

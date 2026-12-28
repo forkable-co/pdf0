@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button, Chip, IconButton } from "@forkable-co/ui";
 import { readTool, runTool, CommandFailed } from "./api";
 import { Icon } from "./Icon";
+import { t } from "./i18n";
 
 type Finding = { id?: string; severity?: string; message?: string; page?: number | null };
 type Readiness = { text?: string; findings?: Finding[]; fonts_not_embedded?: string[]; resolution_unknown?: boolean };
@@ -48,11 +49,11 @@ export function PrepressPanel({ docId, version, onJump, onClose, onDidWrite }: P
         readTool(docId, "print_inks", {}),
       ]);
       // print_readiness fails (rather than reporting clean) on an unreadable doc.
-      setReadiness(r.ok ? ((r.result ?? {}) as Readiness) : { text: r.message ?? "Preflight could not run." });
+      setReadiness(r.ok ? ((r.result ?? {}) as Readiness) : { text: r.message ?? t("Preflight could not run.") });
       setInks((i.result ?? {}) as InkList);
       setError(null);
     } catch {
-      setError("Couldn't run prepress checks.");
+      setError(t("Couldn't run prepress checks."));
     }
     // version: re-read after a marks write changes the document.
   }, [docId, version]);
@@ -67,10 +68,10 @@ export function PrepressPanel({ docId, version, onJump, onClose, onDidWrite }: P
       setError(null);
       try {
         const out = await runTool(docId, tool, params, version);
-        if (!out.ok) setError(out.message ?? "The engine refused that.");
+        if (!out.ok) setError(out.message ?? t("The engine refused that."));
         else if (out.changed) onDidWrite(out.version);
       } catch (e) {
-        setError(e instanceof CommandFailed ? e.message : "The command could not be run.");
+        setError(e instanceof CommandFailed ? e.message : t("The command could not be run."));
       } finally {
         setBusy(false);
       }
@@ -81,18 +82,18 @@ export function PrepressPanel({ docId, version, onJump, onClose, onDidWrite }: P
   const findings = readiness?.findings ?? [];
 
   return (
-    <aside className="side pp" aria-label="Prepress">
+    <aside className="side pp" aria-label={t("Prepress")}>
       <div className="side-head">
-        <h2>Prepress</h2>
-        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+        <h2>{t("Prepress")}</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label={t("Close")} onClick={onClose} />
       </div>
 
       {error && <p className="pp-error" role="alert">{error}</p>}
 
       <section className="pp-section">
-        <h3>Preflight</h3>
+        <h3>{t("Preflight")}</h3>
         {readiness == null ? (
-          <p className="empty">Checking…</p>
+          <p className="empty">{t("Checking…")}</p>
         ) : (
           <>
             {readiness.text && <p className="pp-report">{readiness.text}</p>}
@@ -103,48 +104,48 @@ export function PrepressPanel({ docId, version, onJump, onClose, onDidWrite }: P
                     <Chip tone={SEVERITY_TONE[(f.severity ?? "").toLowerCase()] ?? "muted"}>{f.severity ?? "note"}</Chip>
                     <span className="pp-finding-msg">{f.message}</span>
                     {f.page != null && (
-                      <button className="pp-jump" onClick={() => onJump(f.page!)} title={`Go to page ${f.page}`}>p.{f.page}</button>
+                      <button className="pp-jump" onClick={() => onJump(f.page!)} title={t("Go to page {n}", { n: f.page! })}>{t("p.{n}", { n: f.page })}</button>
                     )}
                   </li>
                 ))}
               </ul>
             )}
             {readiness.fonts_not_embedded && readiness.fonts_not_embedded.length > 0 && (
-              <p className="pp-note">Fonts not embedded: {readiness.fonts_not_embedded.join(", ")}</p>
+              <p className="pp-note">{t("Fonts not embedded: {fonts}", { fonts: readiness.fonts_not_embedded.join(", ") })}</p>
             )}
           </>
         )}
       </section>
 
       <section className="pp-section">
-        <h3>Inks</h3>
+        <h3>{t("Inks")}</h3>
         {inks == null ? (
-          <p className="empty">Checking…</p>
+          <p className="empty">{t("Checking…")}</p>
         ) : (inks.inks ?? []).length === 0 ? (
-          <p className="empty">No named inks (process colour only).</p>
+          <p className="empty">{t("No named inks (process colour only).")}</p>
         ) : (
           <ul className="pp-inks">
             {(inks.inks ?? []).map((ink, i) => (
               <li key={ink.name || i} className="pp-ink">
-                <Chip tone={ink.process ? "muted" : "accent"}>{ink.process ? "process" : "spot"}</Chip>
+                <Chip tone={ink.process ? "muted" : "accent"}>{ink.process ? t("process") : t("spot")}</Chip>
                 <span className="pp-ink-name">{ink.name}</span>
-                {ink.pages && ink.pages.length > 0 && <span className="pp-ink-pages">p.{ink.pages.join(", ")}</span>}
+                {ink.pages && ink.pages.length > 0 && <span className="pp-ink-pages">{t("p.{pages}", { pages: ink.pages.join(", ") })}</span>}
               </li>
             ))}
-            {inks.complete === false && <li className="pp-note">Some inks were not listed (document too complex to walk fully).</li>}
+            {inks.complete === false && <li className="pp-note">{t("Some inks were not listed (document too complex to walk fully).")}</li>}
           </ul>
         )}
       </section>
 
       <section className="pp-section">
-        <h3>Printer marks</h3>
-        <p className="pp-note">Trim, bleed, registration and colour-bar marks for print production.</p>
+        <h3>{t("Printer marks")}</h3>
+        <p className="pp-note">{t("Trim, bleed, registration and colour-bar marks for print production.")}</p>
         <div className="pp-actions">
           <Button variant="primary" loading={busy} disabled={busy} onClick={() => write("doc_printer_marks", {})}>
-            Add marks
+            {t("Add marks")}
           </Button>
           <Button variant="ghost" disabled={busy} onClick={() => write("doc_remove_marks", { kind: "printer_marks" })}>
-            Remove
+            {t("Remove")}
           </Button>
         </div>
       </section>

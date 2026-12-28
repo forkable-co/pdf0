@@ -37,6 +37,7 @@ import { SignaturesPanel } from "./SignaturesPanel";
 import { PrepressPanel } from "./PrepressPanel";
 import { OcrPanel } from "./OcrPanel";
 import type { RibbonItem, ToolMode } from "./ribbonLayout";
+import { t, tn } from "./i18n";
 
 /** The products this deployment can reach, for the suite launcher. Standalone,
  *  pdf0 is the only entitled app; an umbrella/suite deploy populates the siblings
@@ -70,7 +71,7 @@ export default function App() {
   if (principal === null)
     return (
       <div className="splash">
-        <Spinner size={22} /> <span>Loading…</span>
+        <Spinner size={22} /> <span>{t("Loading…")}</span>
       </div>
     );
   return principal.ok ? (
@@ -101,12 +102,12 @@ function SignIn({ onIn }: { onIn: (email: string) => void }) {
     try {
       if (mode === "login") {
         const { error } = await api.POST("/v1/auth/login", { body: { email, password } });
-        if (error) return setError("Sign-in failed — check your email and password.");
+        if (error) return setError(t("Sign-in failed — check your email and password."));
       } else {
         const { error } = await api.POST("/v1/auth/signup", {
           body: { email, password, display_name: name || email, org_name: org || "My org" },
         });
-        if (error) return setError("Sign-up failed — that email may already be in use.");
+        if (error) return setError(t("Sign-up failed — that email may already be in use."));
       }
       onIn(email);
     } finally {
@@ -119,29 +120,29 @@ function SignIn({ onIn }: { onIn: (email: string) => void }) {
       <div className="signin-card">
         <div className="signin-head">
           <Wordmark />
-          <p>Self-hostable, multi-tenant PDF editing.</p>
+          <p>{t("Self-hostable, multi-tenant PDF editing.")}</p>
         </div>
         <Tabs
           variant="segmented"
-          label="Sign in or create an organisation"
+          label={t("Sign in or create an organisation")}
           value={mode}
           onValueChange={setMode}
           items={[
-            { value: "login", label: "Sign in" },
-            { value: "signup", label: "Create org" },
+            { value: "login", label: t("Sign in") },
+            { value: "signup", label: t("Create org") },
           ]}
         />
         <form onSubmit={submit} className="signin-form">
           {mode === "signup" && (
             <>
-              <Field label="Your name">{(p) => <TextField {...p} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
-              <Field label="Organisation">{(p) => <TextField {...p} value={org} onChange={(e) => setOrg(e.target.value)} />}</Field>
+              <Field label={t("Your name")}>{(p) => <TextField {...p} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
+              <Field label={t("Organisation")}>{(p) => <TextField {...p} value={org} onChange={(e) => setOrg(e.target.value)} />}</Field>
             </>
           )}
-          <Field label="Email">
+          <Field label={t("Email")}>
             {(p) => <TextField {...p} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}
           </Field>
-          <Field label="Password">
+          <Field label={t("Password")}>
             {(p) => (
               <TextField {...p} type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} />
             )}
@@ -152,7 +153,7 @@ function SignIn({ onIn }: { onIn: (email: string) => void }) {
             </p>
           )}
           <Button type="submit" variant="primary" loading={busy}>
-            {mode === "login" ? "Sign in" : "Create organisation"}
+            {mode === "login" ? t("Sign in") : t("Create organisation")}
           </Button>
         </form>
       </div>
@@ -193,7 +194,7 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
         brand={<Wordmark />}
         apps={APPS}
         current="pdf0"
-        user={{ name: email || "Account", email: email || undefined }}
+        user={{ name: email || t("Account"), email: email || undefined }}
         onSignOut={signOut}
       />
       {openDoc ? (
@@ -245,7 +246,7 @@ function Library({
   return (
     <main className="library">
       <div className="library-head">
-        <h1>Your documents</h1>
+        <h1>{t("Your documents")}</h1>
         <input
           ref={fileRef}
           type="file"
@@ -254,11 +255,11 @@ function Library({
           onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
         />
         <Button variant="primary" loading={busy} onClick={() => fileRef.current?.click()}>
-          <Icon name="upload" /> Import a PDF
+          <Icon name="upload" /> {t("Import a PDF")}
         </Button>
       </div>
       {docs.length === 0 ? (
-        <p className="empty">No documents yet — import a PDF to begin.</p>
+        <p className="empty">{t("No documents yet — import a PDF to begin.")}</p>
       ) : (
         <ul className="doclist">
           {docs.map((d) => (
@@ -268,7 +269,8 @@ function Library({
                 <span className="doclist-main">
                   <span className="doclist-title">{d.title}</span>
                   <span className="doclist-meta">
-                    {d.page_count} page{d.page_count === 1 ? "" : "s"} · {(d.byte_len / 1024).toFixed(0)} KB
+                    {tn("{n} page", "{n} pages", d.page_count, { n: d.page_count })} ·{" "}
+                    {(d.byte_len / 1024).toFixed(0)} KB
                   </span>
                 </span>
               </button>
@@ -323,7 +325,7 @@ function Editor({ doc, ocrEnabled, onBack, onChanged, onOpenDoc }: { doc: Docume
   const runCmds = useCallback(
     async (cmds: Cmd[], note?: string) => {
       if (cmds.length === 0) {
-        flash("Nothing to change.");
+        flash(t("Nothing to change."));
         return;
       }
       setBusy(true);
@@ -334,14 +336,14 @@ function Editor({ doc, ocrEnabled, onBack, onChanged, onOpenDoc }: { doc: Docume
         for (const c of cmds) {
           const out = await runTool(doc.id, c.tool, c.params, v);
           if (!out.ok) {
-            failure = out.message ?? "The engine refused that command.";
+            failure = out.message ?? t("The engine refused that command.");
             break;
           }
           v = out.version;
           changedAny = changedAny || out.changed;
         }
       } catch (e) {
-        failure = e instanceof CommandFailed ? e.message : "The command could not be run.";
+        failure = e instanceof CommandFailed ? e.message : t("The command could not be run.");
       }
       setVersion(v);
       if (changedAny) {
@@ -351,8 +353,8 @@ function Editor({ doc, ocrEnabled, onBack, onChanged, onOpenDoc }: { doc: Docume
       }
       setBusy(false);
       if (failure) flash(failure, "warn");
-      else if (changedAny) flash(note ?? "Done.");
-      else flash("No change was made.");
+      else if (changedAny) flash(note ?? t("Done."));
+      else flash(t("No change was made."));
     },
     [doc.id, version, refreshPages, loadOverview, onChanged],
   );
@@ -366,14 +368,16 @@ function Editor({ doc, ocrEnabled, onBack, onChanged, onOpenDoc }: { doc: Docume
       if (item.kind === "tool" && item.delta) {
         const to = Math.min(Math.max(1, page + item.delta), pageCount);
         if (to === page) {
-          flash("Already at the end.");
+          flash(t("Already at the end."));
           return;
         }
         params.pages = [page];
         params.to = to;
       }
       const note =
-        item.kind === "tool" && item.destructive ? `${item.label} — done.` : `${item.label.replace(/…$/, "")} applied.`;
+        item.kind === "tool" && item.destructive
+          ? t("{label} — done.", { label: t(item.label) })
+          : t("{label} applied.", { label: t(item.label).replace(/…$/, "") });
       runCmds([{ tool: item.tool, params }], note);
     },
     [page, pageCount, runCmds],
@@ -398,7 +402,7 @@ function Editor({ doc, ocrEnabled, onBack, onChanged, onOpenDoc }: { doc: Docume
         headers: { "content-type": "application/pdf", "x-filename": file.name },
       });
       onChanged();
-      flash("Imported — find it in your documents.");
+      flash(t("Imported — find it in your documents."));
     } finally {
       setBusy(false);
     }
@@ -443,7 +447,7 @@ function Editor({ doc, ocrEnabled, onBack, onChanged, onOpenDoc }: { doc: Docume
     <div className="editor">
       <input ref={fileRef} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => e.target.files?.[0] && importOver(e.target.files[0])} />
       <div className="editor-topbar">
-        <IconButton icon={<Icon name="pagePrev" />} label="Back to documents" onClick={onBack} />
+        <IconButton icon={<Icon name="pagePrev" />} label={t("Back to documents")} onClick={onBack} />
         <span className="editor-title" title={doc.title}>
           {doc.title}
         </span>
@@ -453,7 +457,7 @@ function Editor({ doc, ocrEnabled, onBack, onChanged, onOpenDoc }: { doc: Docume
       <Ribbon tab={tab} onTab={setTab} mode={mode} busy={busy} hasDoc ocrEnabled={ocrEnabled} onRun={onRun} />
 
       <div className="editor-body">
-        <ThumbRail docId={doc.id} pageCount={pageCount} version={version} current={page} onSelect={setPage} onPageTool={(tool, p, params) => runCmds([{ tool, params: { ...params, pages: [p] } }], "Page updated.")} busy={busy} />
+        <ThumbRail docId={doc.id} pageCount={pageCount} version={version} current={page} onSelect={setPage} onPageTool={(tool, p, params) => runCmds([{ tool, params: { ...params, pages: [p] } }], t("Page updated."))} busy={busy} />
 
         <section className="stage">
           <PageCanvas
@@ -462,36 +466,36 @@ function Editor({ doc, ocrEnabled, onBack, onChanged, onOpenDoc }: { doc: Docume
             version={version}
             zoom={zoom}
             mode={mode}
-            onRedact={(rect) => runCmds([{ tool: "redact_mark", params: { page, rect } }], "Redaction marked — use Review ▸ Apply to burn it in.")}
+            onRedact={(rect) => runCmds([{ tool: "redact_mark", params: { page, rect } }], t("Redaction marked — use Review ▸ Apply to burn it in."))}
             onTextPoint={(pt) => setDialog({ kind: "addText", point: { page, x: pt.x, y: pt.y } })}
           />
           <div className="stage-toolbar">
             <div className="pager">
-              <IconButton size="sm" icon={<Icon name="pageFirst" />} label="First page" disabled={page <= 1} onClick={() => setPage(1)} />
-              <IconButton size="sm" icon={<Icon name="pagePrev" />} label="Previous page" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} />
+              <IconButton size="sm" icon={<Icon name="pageFirst" />} label={t("First page")} disabled={page <= 1} onClick={() => setPage(1)} />
+              <IconButton size="sm" icon={<Icon name="pagePrev" />} label={t("Previous page")} disabled={page <= 1} onClick={() => setPage((p) => p - 1)} />
               <span className="pager-count">
                 {page} / {pageCount}
               </span>
-              <IconButton size="sm" icon={<Icon name="pageNext" />} label="Next page" disabled={page >= pageCount} onClick={() => setPage((p) => p + 1)} />
-              <IconButton size="sm" icon={<Icon name="pageLast" />} label="Last page" disabled={page >= pageCount} onClick={() => setPage(pageCount)} />
+              <IconButton size="sm" icon={<Icon name="pageNext" />} label={t("Next page")} disabled={page >= pageCount} onClick={() => setPage((p) => p + 1)} />
+              <IconButton size="sm" icon={<Icon name="pageLast" />} label={t("Last page")} disabled={page >= pageCount} onClick={() => setPage(pageCount)} />
             </div>
             <Tabs
               variant="segmented"
-              label="Tool"
+              label={t("Tool")}
               value={mode}
               onValueChange={(m) => setMode(m as ToolMode)}
               items={[
-                { value: "select", label: "Select" },
-                { value: "redact", label: "Redact" },
-                { value: "text", label: "Add text" },
+                { value: "select", label: t("Select") },
+                { value: "redact", label: t("Redact") },
+                { value: "text", label: t("Add text") },
               ]}
             />
             <div className="zoomer">
-              <IconButton size="sm" icon={<Icon name="zoomOut" />} label="Zoom out" disabled={zoom <= 0.3} onClick={() => setZoom((z) => Math.max(0.3, +(z - 0.15).toFixed(2)))} />
+              <IconButton size="sm" icon={<Icon name="zoomOut" />} label={t("Zoom out")} disabled={zoom <= 0.3} onClick={() => setZoom((z) => Math.max(0.3, +(z - 0.15).toFixed(2)))} />
               <button className="zoom-reset" onClick={() => setZoom(1)}>
                 {Math.round(zoom * 100)}%
               </button>
-              <IconButton size="sm" icon={<Icon name="zoomIn" />} label="Zoom in" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, +(z + 0.15).toFixed(2)))} />
+              <IconButton size="sm" icon={<Icon name="zoomIn" />} label={t("Zoom in")} disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, +(z + 0.15).toFixed(2)))} />
             </div>
           </div>
         </section>
@@ -638,17 +642,17 @@ function ThumbRail({
   busy: boolean;
 }) {
   return (
-    <aside className="rail" aria-label="Pages">
+    <aside className="rail" aria-label={t("Pages")}>
       {Array.from({ length: pageCount }, (_, i) => i + 1).map((p) => (
         <div key={p} className={`thumb${p === current ? " is-current" : ""}`}>
           <button className="thumb-btn" onClick={() => onSelect(p)} aria-current={p === current ? "page" : undefined}>
-            <img loading="lazy" alt={`Page ${p}`} src={pageImageUrl(docId, p, THUMB_DPI, version)} />
+            <img loading="lazy" alt={t("Page {n}", { n: p })} src={pageImageUrl(docId, p, THUMB_DPI, version)} />
           </button>
           <span className="thumb-n">{p}</span>
           <div className="thumb-actions">
-            <IconButton size="sm" icon={<Icon name="rotateCw" />} label={`Rotate page ${p}`} disabled={busy} onClick={() => onPageTool("page_rotate", p, { degrees: 90 })} />
-            <IconButton size="sm" icon={<Icon name="duplicate" />} label={`Duplicate page ${p}`} disabled={busy} onClick={() => onPageTool("page_duplicate", p)} />
-            <IconButton size="sm" icon={<Icon name="trash" />} label={`Delete page ${p}`} disabled={busy || pageCount <= 1} onClick={() => onPageTool("page_delete", p)} />
+            <IconButton size="sm" icon={<Icon name="rotateCw" />} label={t("Rotate page {n}", { n: p })} disabled={busy} onClick={() => onPageTool("page_rotate", p, { degrees: 90 })} />
+            <IconButton size="sm" icon={<Icon name="duplicate" />} label={t("Duplicate page {n}", { n: p })} disabled={busy} onClick={() => onPageTool("page_duplicate", p)} />
+            <IconButton size="sm" icon={<Icon name="trash" />} label={t("Delete page {n}", { n: p })} disabled={busy || pageCount <= 1} onClick={() => onPageTool("page_delete", p)} />
           </div>
         </div>
       ))}
@@ -743,7 +747,7 @@ function PageCanvas({
           ref={imgRef}
           className="page-img"
           key={`${page}-${version}`}
-          alt={`Page ${page}`}
+          alt={t("Page {n}", { n: page })}
           src={pageImageUrl(docId, page, RENDER_DPI, version)}
           onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
           onPointerDown={onPointerDown}
@@ -769,19 +773,19 @@ function PageCanvas({
 
 function InfoPanel({ overview, doc, onClose }: { overview: Overview | null; doc: DocumentSummary; onClose: () => void }) {
   const rows: [string, string][] = [
-    ["Title", (overview?.title as string) || doc.title],
-    ["Author", (overview?.author as string) || "—"],
-    ["Subject", (overview?.subject as string) || "—"],
-    ["Keywords", (overview?.keywords as string) || "—"],
-    ["Pages", String(overview?.pages ?? doc.page_count)],
-    ["Size", `${(doc.byte_len / 1024).toFixed(0)} KB`],
-    ["Format", doc.format.toUpperCase()],
+    [t("Title"), (overview?.title as string) || doc.title],
+    [t("Author"), (overview?.author as string) || "—"],
+    [t("Subject"), (overview?.subject as string) || "—"],
+    [t("Keywords"), (overview?.keywords as string) || "—"],
+    [t("Pages"), String(overview?.pages ?? doc.page_count)],
+    [t("Size"), `${(doc.byte_len / 1024).toFixed(0)} KB`],
+    [t("Format"), doc.format.toUpperCase()],
   ];
   return (
-    <aside className="side" aria-label="Document information">
+    <aside className="side" aria-label={t("Document information")}>
       <div className="side-head">
-        <h2>Document info</h2>
-        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+        <h2>{t("Document info")}</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label={t("Close")} onClick={onClose} />
       </div>
       <dl className="info-grid">
         {rows.map(([k, v]) => (
@@ -810,27 +814,27 @@ function FindPanel({ docId, onJump, onClose }: { docId: string; onJump: (page: n
     }
   }
   return (
-    <aside className="side" aria-label="Find text">
+    <aside className="side" aria-label={t("Find text")}>
       <div className="side-head">
-        <h2>Find</h2>
-        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+        <h2>{t("Find")}</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label={t("Close")} onClick={onClose} />
       </div>
       <form onSubmit={search} className="find-form">
-        <Field label="Search the document">{(p) => <TextField {...p} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Phrase to find" />}</Field>
+        <Field label={t("Search the document")}>{(p) => <TextField {...p} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Phrase to find")} />}</Field>
         <Button type="submit" variant="primary" loading={busy}>
-          <Icon name="find" /> Search
+          <Icon name="find" /> {t("Search")}
         </Button>
       </form>
       {results && (
         <div className="find-results">
           {results.length === 0 ? (
-            <p className="empty">No matches.</p>
+            <p className="empty">{t("No matches.")}</p>
           ) : (
             <ul>
               {results.map((m, i) => (
                 <li key={i}>
                   <button onClick={() => onJump(m.page)}>
-                    <span className="find-page">p.{m.page}</span>
+                    <span className="find-page">{t("p.{n}", { n: m.page })}</span>
                     <span className="find-snip">{m.text}</span>
                   </button>
                 </li>
@@ -856,9 +860,9 @@ function SharePanel({ docId, onClose, onFlash }: { docId: string; onClose: () =>
         params: { path: { id: docId } },
         body: { user_id: userId.trim(), relation },
       });
-      if (error) onFlash("Could not share — check the user id.", "warn");
+      if (error) onFlash(t("Could not share — check the user id."), "warn");
       else {
-        onFlash("Shared.");
+        onFlash(t("Shared."));
         setUserId("");
       }
     } finally {
@@ -866,29 +870,29 @@ function SharePanel({ docId, onClose, onFlash }: { docId: string; onClose: () =>
     }
   }
   return (
-    <aside className="side" aria-label="Share document">
+    <aside className="side" aria-label={t("Share document")}>
       <div className="side-head">
-        <h2>Share</h2>
-        <IconButton size="sm" icon={<Icon name="close" />} label="Close" onClick={onClose} />
+        <h2>{t("Share")}</h2>
+        <IconButton size="sm" icon={<Icon name="close" />} label={t("Close")} onClick={onClose} />
       </div>
       <form onSubmit={grant} className="share-form">
-        <Field label="User id" hint="A user in your organisation.">
+        <Field label={t("User id")} hint={t("A user in your organisation.")}>
           {(p) => <TextField {...p} value={userId} onChange={(e) => setUserId(e.target.value)} />}
         </Field>
         <div className="dlg-row">
-          <span className="dlg-row-label">Access</span>
+          <span className="dlg-row-label">{t("Access")}</span>
           <Select
             value={relation}
             onChange={setRelation}
             options={[
-              { value: "view", label: "Can view" },
-              { value: "edit", label: "Can edit" },
-              { value: "manage", label: "Can manage" },
+              { value: "view", label: t("Can view") },
+              { value: "edit", label: t("Can edit") },
+              { value: "manage", label: t("Can manage") },
             ]}
           />
         </div>
         <Button type="submit" variant="primary" loading={busy}>
-          <Icon name="share" /> Grant access
+          <Icon name="share" /> {t("Grant access")}
         </Button>
       </form>
     </aside>
