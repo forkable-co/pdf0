@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Backstage,
+  BackstageDoc,
+  BackstageDocs,
+  BackstageSectionHead,
   Button,
   Field,
   IconButton,
@@ -261,6 +265,12 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
   );
 }
 
+// Time-of-day greeting for the backstage start screen (matches word0/grid0).
+function greeting(): string {
+  const h = new Date().getHours();
+  return h < 12 ? t("Good morning") : h < 18 ? t("Good afternoon") : t("Good evening");
+}
+
 function Library({
   docs,
   onOpen,
@@ -273,6 +283,7 @@ function Library({
   onOpenFile0: (doc: SuiteDoc) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [pane, setPane] = useState<"home" | "open">("home");
   const fileRef = useRef<HTMLInputElement>(null);
 
   async function upload(file: File) {
@@ -290,43 +301,68 @@ function Library({
     }
   }
 
-  return (
-    <main className="library">
-      <div className="library-head">
-        <h1>{t("Your documents")}</h1>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="application/pdf,.pdf"
-          hidden
-          onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
-        />
+  const importAction = (
+    <>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        hidden
+        onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
+      />
+      <div className="ui-backstage-actions">
         <Button variant="primary" loading={busy} onClick={() => fileRef.current?.click()}>
           <Icon name="upload" /> {t("Import a PDF")}
         </Button>
       </div>
-      {docs.length === 0 ? (
-        <p className="empty">{t("No documents yet — import a PDF to begin.")}</p>
-      ) : (
-        <ul className="doclist">
-          {docs.map((d) => (
-            <li key={d.id}>
-              <button className="doclist-open" onClick={() => onOpen(d.id)}>
-                <Icon name="doc" className="doclist-ic" />
-                <span className="doclist-main">
-                  <span className="doclist-title">{d.title}</span>
-                  <span className="doclist-meta">
-                    {tn("{n} page", "{n} pages", d.page_count, { n: d.page_count })} ·{" "}
-                    {(d.byte_len / 1024).toFixed(0)} {t("KB")}
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+    </>
+  );
+  const recent =
+    docs.length === 0 ? (
+      <p className="empty">{t("No documents yet — import a PDF to begin.")}</p>
+    ) : (
+      <BackstageDocs>
+        {docs.map((d) => (
+          <BackstageDoc
+            key={d.id}
+            title={d.title}
+            meta={`${tn("{n} page", "{n} pages", d.page_count, { n: d.page_count })} · ${(d.byte_len / 1024).toFixed(0)} ${t("KB")}`}
+            onClick={() => onOpen(d.id)}
+          />
+        ))}
+      </BackstageDocs>
+    );
+
+  return (
+    <Backstage
+      product={t("pdf0")}
+      accent="#dc2626"
+      greeting={greeting()}
+      sections={[
+        { key: "home", label: t("Home") },
+        { key: "open", label: t("Open") },
+      ]}
+      active={pane}
+      onSelect={(k) => setPane(k as "home" | "open")}
+    >
+      {pane === "home" && (
+        <>
+          <BackstageSectionHead title={t("Import")} />
+          {importAction}
+          <BackstageSectionHead title={t("Recent")} />
+          {recent}
+        </>
       )}
-      <SuiteLibrary onOpen={onOpenFile0} />
-    </main>
+      {pane === "open" && (
+        <>
+          <BackstageSectionHead title={t("Import")} />
+          {importAction}
+          <BackstageSectionHead title={t("Recent")} />
+          {recent}
+          <SuiteLibrary onOpen={onOpenFile0} />
+        </>
+      )}
+    </Backstage>
   );
 }
 
