@@ -375,12 +375,15 @@ type SuiteDoc = { id: string; title: string; created_at: string };
 // when file0 isn't reachable or the session carries no suite token.
 function SuiteLibrary({ onOpen }: { onOpen: (doc: SuiteDoc) => void }) {
   const [items, setItems] = useState<SuiteDoc[] | null>(null);
-  const [note, setNote] = useState<string>("");
 
   const load = useCallback(async () => {
     try {
       const r = await fetch("/v1/file0/documents", { credentials: "include" });
-      setItems(r.ok ? ((await r.json()) as SuiteDoc[]) : []);
+      const all = r.ok ? ((await r.json()) as SuiteDoc[]) : [];
+      // pdf0 can only open PDFs from the content plane; other formats (docx, xlsx…)
+      // belong to their own apps, and file0 routes them there. Show just the PDFs so
+      // we never offer an action pdf0 can't perform (e.g. "render" over a docx).
+      setItems(all.filter((d) => d.title.toLowerCase().endsWith(".pdf")));
     } catch {
       setItems([]);
     }
@@ -389,24 +392,10 @@ function SuiteLibrary({ onOpen }: { onOpen: (doc: SuiteDoc) => void }) {
     void load();
   }, [load]);
 
-  async function render(id: string) {
-    setNote(t("Rendering…"));
-    try {
-      const r = await fetch(`/v1/file0/documents/${id}/render`, {
-        method: "POST",
-        credentials: "include",
-      });
-      setNote(r.ok ? t("Rendered a PDF into the suite library.") : t("Render failed."));
-    } catch {
-      setNote(t("Render failed."));
-    }
-  }
-
   if (!items || items.length === 0) return null;
   return (
     <section className="library-suite">
       <h2>{t("Suite library (file0)")}</h2>
-      {note && <p className="empty">{note}</p>}
       <ul className="doclist">
         {items.map((d) => (
           <li key={d.id}>
@@ -416,9 +405,6 @@ function SuiteLibrary({ onOpen }: { onOpen: (doc: SuiteDoc) => void }) {
                 <span className="doclist-title">{d.title}</span>
               </span>
             </button>
-            <Button variant="ghost" onClick={() => void render(d.id)}>
-              {t("Render to PDF")}
-            </Button>
           </li>
         ))}
       </ul>
