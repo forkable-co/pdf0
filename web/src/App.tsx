@@ -5,6 +5,7 @@ import {
   BackstageDocs,
   BackstageSectionHead,
   Button,
+  CyclingGreeting,
   Field,
   IconButton,
   Select,
@@ -265,12 +266,6 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
   );
 }
 
-// Time-of-day greeting for the backstage start screen (matches word0/grid0).
-function greeting(): string {
-  const h = new Date().getHours();
-  return h < 12 ? t("Good morning") : h < 18 ? t("Good afternoon") : t("Good evening");
-}
-
 function Library({
   docs,
   onOpen,
@@ -337,7 +332,7 @@ function Library({
     <Backstage
       product={t("pdf0")}
       accent="#dc2626"
-      greeting={greeting()}
+      greeting={<CyclingGreeting />}
       sections={[
         { key: "home", label: t("Home") },
         { key: "open", label: t("Open") },
