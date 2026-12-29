@@ -183,6 +183,12 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
   const [docs, setDocs] = useState<DocumentSummary[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [file0View, setFile0View] = useState<SuiteDoc | null>(null);
+  // A file0 document the user picked but hasn't yet chosen View vs Edit for (the
+  // deep-link lands here, so "open a PDF from file0" is never a dead reader).
+  const [file0Choice, setFile0Choice] = useState<SuiteDoc | null>(null);
+  // A file0 document opened in the full editor (1d): the pdf0 working copy the
+  // editor operates on, plus the file0 document to save back onto.
+  const [file0Edit, setFile0Edit] = useState<{ doc: DocumentSummary; file0Id: string } | null>(null);
   const [ocrEnabled, setOcrEnabled] = useState(false);
 
   // Deployment capabilities (OCR is off unless the operator provisioned models).
@@ -201,8 +207,8 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
 
   // Deep-link: the shell routes "open a PDF that lives in file0" here as
   // `/app/?open=<file0-doc-id>` (see id0.rs `enter`). Resolve the document's title
-  // from the suite library and open the in-app viewer, then strip the param so a
-  // reload doesn't re-trigger it.
+  // from the suite library and offer View vs Edit (never a dead reader), then strip
+  // the param so a reload doesn't re-trigger it.
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("open");
     if (!id) return;
@@ -213,9 +219,9 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
       .then((items) => {
         if (!live) return;
         const found = items.find((d) => d.id === id);
-        setFile0View(found ?? { id, title: id, created_at: "" });
+        setFile0Choice(found ?? { id, title: id, created_at: "" });
       })
-      .catch(() => live && setFile0View({ id, title: id, created_at: "" }));
+      .catch(() => live && setFile0Choice({ id, title: id, created_at: "" }));
     return () => {
       live = false;
     };
@@ -225,6 +231,43 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
     await api.POST("/v1/auth/logout");
     onSignOut();
   }
+
+  // Open a file0 document in the full editor: import a working copy from file0
+  // (bytes stay server-side), then edit it with pdf0's normal command API. Falls
+  // back to the read-only viewer if the document isn't an editable PDF.
+  const startEdit = useCallback(async (doc: SuiteDoc) => {
+    setFile0Choice(null);
+    const r = await fetch(`/v1/file0/documents/${doc.id}/open`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "x-title": doc.title || "" },
+    });
+    if (!r.ok) {
+      setFile0View(doc);
+      return;
+    }
+    const { working_id } = (await r.json()) as { working_id: string };
+    const { data } = await api.GET("/v1/documents/{id}", { params: { path: { id: working_id } } });
+    if (data) setFile0Edit({ doc: data, file0Id: doc.id });
+    else setFile0View(doc);
+  }, []);
+
+  // Leaving the editor saves the working copy back onto the file0 document as a new
+  // `pdf` rendition version (save-on-close; file0 keeps the history).
+  const finishEdit = useCallback(async () => {
+    const fe = file0Edit;
+    if (fe) {
+      try {
+        await fetch(`/v1/file0/documents/${fe.file0Id}/from/${fe.doc.id}`, {
+          method: "POST",
+          credentials: "include",
+        });
+      } catch {
+        /* best-effort save-back; the working copy remains in pdf0 */
+      }
+    }
+    setFile0Edit(null);
+  }, [file0Edit]);
 
   const openDoc = docs.find((d) => d.id === openId) ?? null;
 
@@ -252,14 +295,35 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
             setOpenId(id);
           }}
         />
+      ) : file0Edit ? (
+        <Editor
+          key={file0Edit.doc.id}
+          doc={file0Edit.doc}
+          ocrEnabled={ocrEnabled}
+          onBack={finishEdit}
+          onChanged={() => {}}
+          onOpenDoc={async () => {}}
+        />
       ) : file0View ? (
         <FileViewer doc={file0View} onBack={() => setFile0View(null)} />
+      ) : file0Choice ? (
+        <OpenChoice
+          doc={file0Choice}
+          onView={() => {
+            const d = file0Choice;
+            setFile0Choice(null);
+            setFile0View(d);
+          }}
+          onEdit={() => void startEdit(file0Choice)}
+          onCancel={() => setFile0Choice(null)}
+        />
       ) : (
         <Library
           docs={docs}
           onOpen={setOpenId}
           onRefresh={refresh}
-          onOpenFile0={setFile0View}
+          onViewFile0={setFile0View}
+          onEditFile0={(d) => void startEdit(d)}
         />
       )}
     </div>
@@ -270,12 +334,14 @@ function Library({
   docs,
   onOpen,
   onRefresh,
-  onOpenFile0,
+  onViewFile0,
+  onEditFile0,
 }: {
   docs: DocumentSummary[];
   onOpen: (id: string) => void;
   onRefresh: () => Promise<DocumentSummary[]>;
-  onOpenFile0: (doc: SuiteDoc) => void;
+  onViewFile0: (doc: SuiteDoc) => void;
+  onEditFile0: (doc: SuiteDoc) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [pane, setPane] = useState<"home" | "open">("home");
@@ -328,6 +394,26 @@ function Library({
       </BackstageDocs>
     );
 
+  // Embedded in the suite shell, pdf0 does not keep its own document library — file0
+  // is the suite's store (store retirement, 0-contrib content-plane 1d). The library
+  // is file0's; opening a document offers View or Edit.
+  if (EMBEDDED) {
+    return (
+      <Backstage
+        product={t("pdf0")}
+        accent="#dc2626"
+        greeting={<CyclingGreeting />}
+        sections={[{ key: "library", label: t("Library") }]}
+        active="library"
+        onSelect={() => {}}
+      >
+        <SuiteLibrary onView={onViewFile0} onEdit={onEditFile0} showEmpty />
+      </Backstage>
+    );
+  }
+
+  // Standalone pdf0 keeps its own store (its own login, no shell): import + recent,
+  // and the suite library when file0 happens to be reachable.
   return (
     <Backstage
       product={t("pdf0")}
@@ -354,7 +440,7 @@ function Library({
           {importAction}
           <BackstageSectionHead title={t("Recent")} />
           {recent}
-          <SuiteLibrary onOpen={onOpenFile0} />
+          <SuiteLibrary onView={onViewFile0} onEdit={onEditFile0} />
         </>
       )}
     </Backstage>
@@ -363,14 +449,21 @@ function Library({
 
 type SuiteDoc = { id: string; title: string; created_at: string };
 
-// The shared suite document library (file0), surfaced inside pdf0 so you can act on
-// documents that live in the content plane — not just pdf0's own. Rendering a
-// document runs the doc.render capability (pdf0 reads its source from file0 and
-// writes a `pdf` rendition back onto the same file0 document). The section is hidden
-// when file0 isn't reachable or the session carries no suite token.
-function SuiteLibrary({ onOpen }: { onOpen: (doc: SuiteDoc) => void }) {
+// The shared suite document library (file0), surfaced inside pdf0. file0 owns the
+// documents; pdf0 is an editor over them. Opening a document offers View (read-only,
+// in place) or Edit (the full pdf0 editor on a working copy, saved back onto the same
+// file0 document as a `pdf` rendition). Standalone (file0 unreachable) it hides
+// itself; embedded it is the library, so `showEmpty` renders an empty state instead.
+function SuiteLibrary({
+  onView,
+  onEdit,
+  showEmpty = false,
+}: {
+  onView: (doc: SuiteDoc) => void;
+  onEdit: (doc: SuiteDoc) => void;
+  showEmpty?: boolean;
+}) {
   const [items, setItems] = useState<SuiteDoc[] | null>(null);
-  const [note, setNote] = useState<string>("");
 
   const load = useCallback(async () => {
     try {
@@ -384,35 +477,31 @@ function SuiteLibrary({ onOpen }: { onOpen: (doc: SuiteDoc) => void }) {
     void load();
   }, [load]);
 
-  async function render(id: string) {
-    setNote(t("Rendering…"));
-    try {
-      const r = await fetch(`/v1/file0/documents/${id}/render`, {
-        method: "POST",
-        credentials: "include",
-      });
-      setNote(r.ok ? t("Rendered a PDF into the suite library.") : t("Render failed."));
-    } catch {
-      setNote(t("Render failed."));
-    }
+  if (!items || items.length === 0) {
+    return showEmpty ? (
+      <>
+        <BackstageSectionHead title={t("Suite library")} />
+        <p className="empty">{t("No documents in the suite library yet.")}</p>
+      </>
+    ) : null;
   }
-
-  if (!items || items.length === 0) return null;
   return (
     <section className="library-suite">
-      <h2>{t("Suite library (file0)")}</h2>
-      {note && <p className="empty">{note}</p>}
+      <BackstageSectionHead title={t("Suite library")} />
       <ul className="doclist">
         {items.map((d) => (
           <li key={d.id}>
-            <button className="doclist-open" onClick={() => onOpen(d)}>
+            <button className="doclist-open" onClick={() => onEdit(d)}>
               <Icon name="doc" className="doclist-ic" />
               <span className="doclist-main">
                 <span className="doclist-title">{d.title}</span>
               </span>
             </button>
-            <Button variant="ghost" onClick={() => void render(d.id)}>
-              {t("Render to PDF")}
+            <Button variant="ghost" onClick={() => onView(d)}>
+              {t("View")}
+            </Button>
+            <Button variant="primary" onClick={() => onEdit(d)}>
+              {t("Edit")}
             </Button>
           </li>
         ))}
@@ -421,9 +510,45 @@ function SuiteLibrary({ onOpen }: { onOpen: (doc: SuiteDoc) => void }) {
   );
 }
 
+// The View-vs-Edit choice shown when a file0 document is opened from the shell
+// deep-link, so "open a PDF from file0" lands on intent, never a dead reader.
+function OpenChoice({
+  doc,
+  onView,
+  onEdit,
+  onCancel,
+}: {
+  doc: SuiteDoc;
+  onView: () => void;
+  onEdit: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <main className="file0-choice">
+      <div className="file0-choice-card">
+        <Icon name="doc" className="file0-choice-ic" />
+        <h2 className="file0-choice-title">{doc.title}</h2>
+        <p className="file0-choice-sub">{t("Suite library (file0)")}</p>
+        <div className="file0-choice-actions">
+          <Button variant="ghost" onClick={onView}>
+            {t("View")}
+          </Button>
+          <Button variant="primary" onClick={onEdit}>
+            {t("Edit / annotate")}
+          </Button>
+        </div>
+        <Button variant="ghost" onClick={onCancel}>
+          {t("Cancel")}
+        </Button>
+      </div>
+    </main>
+  );
+}
+
 // Read-only viewer for a document that lives in file0 (the content plane), rendered
-// in place by pdf0's engine over the bytes fetched from file0 — no copy into pdf0's
-// store. Editing a file0 document in the full pdf0 editor is a follow-on.
+// in place over the page images file0 serves — no copy into pdf0's store. This is
+// the "View" choice; "Edit / annotate" opens the full editor on a working copy
+// (see startEdit / `/v1/file0/documents/{id}/open`).
 function FileViewer({ doc, onBack }: { doc: SuiteDoc; onBack: () => void }) {
   const [info, setInfo] = useState<{ count: number; fingerprint: string } | null>(null);
   const [err, setErr] = useState(false);

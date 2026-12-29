@@ -57,7 +57,7 @@ fn pdf_or_blank(body: &Bytes) -> Result<(Vec<u8>, i32)> {
 }
 
 /// Insert a new document owned by the caller; returns its id.
-async fn insert_owned(
+pub(crate) async fn insert_owned(
     st: &AppState,
     user: &zero_auth::CurrentUser,
     title: &str,
@@ -382,7 +382,7 @@ pub async fn list(State(st): State<AppState>, session: tower_sessions::Session) 
 /// Error unless the caller may `view` the document; returns 404 (hiding existence)
 /// when they cannot, so a non-viewable document is indistinguishable from a missing
 /// one.
-async fn require_view(st: &AppState, user: &zero_auth::CurrentUser, id: Uuid) -> Result<()> {
+pub(crate) async fn require_view(st: &AppState, user: &zero_auth::CurrentUser, id: Uuid) -> Result<()> {
     let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
     let engine = authz::engine_for(&st.authz, &mut tx, user.tenant_id).await?;
     let obj = ObjectRef::new(authz::DOCUMENT, id);

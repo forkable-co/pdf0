@@ -1173,5 +1173,14 @@ body {
 .file0-viewer-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line, rgba(0,0,0,.1)); background: var(--surface); }
 .file0-viewer-title { font-weight: 600; }
 .file0-viewer-sub { color: var(--muted); font-size: 12px; }
+
+/* View-vs-Edit choice when a file0 document is opened from the shell deep-link. */
+.file0-choice { flex: 1; min-height: 0; display: grid; place-items: center; background: var(--bg); }
+.file0-choice-card { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 32px 36px; background: var(--surface); border: 1px solid var(--line, rgba(0,0,0,.1)); border-radius: var(--r-lg, 14px); box-shadow: var(--shadow-lg, 0 8px 30px rgba(0,0,0,.12)); max-width: 360px; }
+.file0-choice-ic { width: 40px; height: 40px; color: var(--muted); }
+.file0-choice-ic svg { width: 40px; height: 40px; }
+.file0-choice-title { font-size: 18px; margin: 4px 0 0; overflow-wrap: anywhere; }
+.file0-choice-sub { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+.file0-choice-actions { display: flex; gap: 10px; }
 .file0-pages { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 20px; }
 .file0-page { max-width: 900px; width: 100%; height: auto; box-shadow: 0 1px 6px rgba(0,0,0,.25); background: #fff; }

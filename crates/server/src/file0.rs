@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,9 @@ const SOURCE: &str = "original";
 const PDF: &str = "pdf";
 /// The capability recorded as the derived rendition's producer (its lineage).
 const CAPABILITY: &str = "doc.render";
+/// Lineage recorded when the rendition is produced by the full pdf0 editor (1d:
+/// edit a file0 document in place), as opposed to a one-shot `doc.render`.
+const EDIT_CAPABILITY: &str = "pdf0.edit";
 /// Session key holding the caller's raw Keycloak token, stashed at `/enter` so pdf0
 /// can act on file0 as that user.
 pub const S_TOKEN: &str = "id0_token";
@@ -264,6 +268,112 @@ pub async fn render(
 
     client
         .put_rendition(&token, doc, PDF, out, CAPABILITY, source.id)
+        .await?;
+    Ok(Json(RenderOut {
+        format: PDF.to_string(),
+        bytes: n,
+        pages,
+    }))
+}
+
+/// What opening a file0 document for editing produced: a pdf0 working document the
+/// full editor operates on, plus the file0 document it came from (so the client can
+/// ask to save edits back onto it).
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct OpenedForEdit {
+    /// The pdf0 working document id — what the editor edits (its own store).
+    pub working_id: Uuid,
+    /// The file0 document the working copy derives from (the save-back target).
+    pub file0_id: Uuid,
+    /// Page count of the opened PDF.
+    pub pages: i64,
+}
+
+/// `POST /v1/file0/documents/{id}/open` — open a file0 document in pdf0's **full
+/// editor** (1d: edit a file0 document in place). Reads the document's viewable PDF
+/// rendition from file0 (as the end user), composes a pdf0 working document from the
+/// bytes, and returns both ids. The working document is edited with pdf0's normal
+/// command API; `…/from/{working}` writes the result back onto the file0 document.
+/// The bytes never round-trip the browser. Requires `view` on the file0 document
+/// (enforced by file0); the source must be a parseable PDF.
+#[utoipa::path(post, path = "/v1/file0/documents/{id}/open", tag = "content-plane",
+    responses(
+        (status = 200, body = OpenedForEdit),
+        (status = 400, description = "the file0 document is not a parseable PDF"),
+        (status = 401, description = "not signed in with a suite token"),
+        (status = 403, description = "not authorized on the document in file0"),
+        (status = 404, description = "no such document or viewable rendition"),
+        (status = 500, description = "FILE0_URL not configured"),
+    ))]
+pub async fn open(
+    State(st): State<AppState>,
+    session: Session,
+    headers: HeaderMap,
+    Path(doc): Path<Uuid>,
+) -> Result<Json<OpenedForEdit>> {
+    let user = crate::auth::require_user(&session).await?;
+    let (client, token) = ctx(&st, &session).await?;
+
+    // Read the viewable (pdf) rendition from file0 and parse it.
+    let (bytes, _fingerprint) = client.read_viewable(&token, doc).await?;
+    let ctx = DocCtx::open(&bytes)
+        .map_err(|_| AppError::BadRequest("the file0 document is not a parseable PDF"))?;
+    let pages = ctx.page_count();
+
+    // Title is just a label on the working copy; file0 stays authoritative.
+    let title = headers
+        .get("x-title")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Document")
+        .to_string();
+
+    let working_id = crate::routes::documents::insert_owned(&st, &user, &title, &bytes, pages).await?;
+    Ok(Json(OpenedForEdit { working_id, file0_id: doc, pages: pages as i64 }))
+}
+
+/// `POST /v1/file0/documents/{id}/from/{working}` — save a pdf0 working document's
+/// current PDF back onto the file0 document `id` as its `pdf` rendition (a new
+/// version), with lineage. Pair of `…/open`. The caller must hold the working copy
+/// (their own store) and `edit` on the file0 document (enforced by file0).
+#[utoipa::path(post, path = "/v1/file0/documents/{id}/from/{working}", tag = "content-plane",
+    responses(
+        (status = 200, body = RenderOut),
+        (status = 401, description = "not signed in with a suite token"),
+        (status = 403, description = "not authorized to edit the document in file0"),
+        (status = 404, description = "no such working document or file0 document"),
+        (status = 500, description = "FILE0_URL not configured"),
+    ))]
+pub async fn save(
+    State(st): State<AppState>,
+    session: Session,
+    Path((doc, working)): Path<(Uuid, Uuid)>,
+) -> Result<Json<RenderOut>> {
+    let user = crate::auth::require_user(&session).await?;
+    let (client, token) = ctx(&st, &session).await?;
+
+    // The working copy is the caller's own pdf0 document — require view on it.
+    crate::routes::documents::require_view(&st, &user, working).await?;
+    let wdoc = st
+        .store
+        .read(user.tenant_id, working)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let n = wdoc.bytes.len();
+    let pages = DocCtx::open(&wdoc.bytes)
+        .map(|c| c.page_count() as i64)
+        .unwrap_or(0);
+
+    // Record lineage against file0's source rendition (fall back to any rendition).
+    let rends = client.list_renditions(&token, doc).await?;
+    let source = rends
+        .iter()
+        .find(|r| r.format == SOURCE)
+        .or_else(|| rends.first())
+        .ok_or(AppError::NotFound)?;
+
+    client
+        .put_rendition(&token, doc, PDF, wdoc.bytes, EDIT_CAPABILITY, source.id)
         .await?;
     Ok(Json(RenderOut {
         format: PDF.to_string(),

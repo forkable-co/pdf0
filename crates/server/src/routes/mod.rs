@@ -189,6 +189,13 @@ pub fn router(
             "/v1/file0/documents/{id}/render",
             post(crate::file0::render),
         )
+        // 1d: open a file0 document in the full editor (import a working copy from
+        // file0), and save the edited result back onto it as a `pdf` rendition.
+        .route("/v1/file0/documents/{id}/open", post(crate::file0::open))
+        .route(
+            "/v1/file0/documents/{id}/from/{working}",
+            post(crate::file0::save),
+        )
         .fallback(spa_fallback)
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
         // Runs inside the session layer (so `Session` is available): when id0 is
