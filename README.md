@@ -1,4 +1,14 @@
-# pdf0
+<p align="center">
+  <img src=".github/banner.svg" alt="pdf0 — pdf workspace" width="100%">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/pdf%20workspace-dc2626?style=flat-square&labelColor=dc2626" alt="pdf workspace">&nbsp;
+  <img src="https://img.shields.io/badge/license-MPL--2.0-2563eb?style=flat-square" alt="MPL-2.0">&nbsp;
+  <img src="https://img.shields.io/badge/deploy-self--hosted-16a34a?style=flat-square" alt="self-hosted">&nbsp;
+  <img src="https://img.shields.io/badge/stack-Rust%20·%20React-475569?style=flat-square" alt="Rust · React">&nbsp;
+  <a href="https://github.com/forkable-co/suite"><img src="https://img.shields.io/badge/%E2%AC%A2%20forkable%20suite-dc2626?style=flat-square&labelColor=0b1020" alt="part of the forkable suite"></a>
+</p>
 
 **Multi-tenant, self-hostable web PDF service** — the [PdfCraft](https://github.com/storytold/pdfcraft)
 PDF engine driven server-side on the forkable platform (Rust · Axum · Postgres with
@@ -81,3 +91,9 @@ As part of the suite (shared sign-in via Keycloak + id0 + the gateway): enable
 
 MPL-2.0 (see `LICENSE`). PdfCraft and its dependencies are MIT/Apache-2.0; vendored
 crates keep their own notices (see `NOTICE` / `THIRD-PARTY-NOTICES.txt`).
+
+## Part of the forkable suite
+
+`pdf0` is one piece of the **[forkable suite](https://github.com/forkable-co/suite)** — a self-hostable alternative to Microsoft&nbsp;365 / Google&nbsp;Workspace, built for NGOs and the social sector. One sign-in (Keycloak), one content plane (file0), your server.
+
+[suite](https://github.com/forkable-co/suite) · [gateway](https://github.com/forkable-co/gateway) · [id0](https://github.com/forkable-co/id0) · [file0](https://github.com/forkable-co/file0) · [word0](https://github.com/forkable-co/word0) · [grid0](https://github.com/forkable-co/grid0) · [plan0](https://github.com/forkable-co/plan0) · [type0](https://github.com/forkable-co/type0)
