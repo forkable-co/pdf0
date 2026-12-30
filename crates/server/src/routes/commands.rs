@@ -17,15 +17,13 @@ use axum::extract::{Path, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
-use zero_authz::ObjectRef;
 use zero_command::{CommandError, CommandMeta};
 
 use crate::auth::require_user;
-use crate::authz;
 use crate::commands::{DocCtx, registry};
 use crate::error::{AppError, Result};
 use crate::routes::AppState;
-use crate::store::{DocBody, Written};
+use crate::store::{DocBody, DocumentStore, Written};
 
 /// OpenAPI mirror of `zero_command::CommandMeta` (an external type that cannot
 /// derive `ToSchema` here), so the catalogue's shape is in the published contract.
@@ -101,33 +99,18 @@ pub async fn run_command(
     Path(id): Path<Uuid>,
     Json(req): Json<RunReq>,
 ) -> Result<Json<Value>> {
-    let user = require_user(&session).await?;
+    require_user(&session).await?;
     let reg = registry();
     let writes = reg
         .get(&req.command)
         .map(|c| c.meta().writes)
         .ok_or(AppError::BadRequest("unknown command"))?;
 
-    // Authorize: `view` to run anything (404 hides non-viewable docs), `edit` for
-    // a writing command.
-    let can_edit = {
-        let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
-        let engine = authz::engine_for(&st.authz, &mut tx, user.tenant_id).await?;
-        let obj = ObjectRef::new(authz::DOCUMENT, id);
-        let can_view = engine.check(user.tenant_id, user.user_id, authz::VIEW, &obj);
-        let can_edit = engine.check(user.tenant_id, user.user_id, authz::EDIT, &obj);
-        tx.commit().await?;
-        if !can_view {
-            return Err(AppError::NotFound);
-        }
-        if writes && !can_edit {
-            return Err(AppError::Forbidden);
-        }
-        can_edit
-    };
-
-    // Load the document (RLS-scoped) and its current version.
-    let stored = st.store.read(user.tenant_id, id).await?.ok_or(AppError::NotFound)?;
+    // file0 is the store and the authorizer: it scopes by the caller's token, so a
+    // read of a non-viewable document is a 404 and a write without `edit` is a 403.
+    // pdf0 keeps no documents and makes no authz decision of its own.
+    let store = crate::file0::store_for(&st, &session).await?;
+    let stored = store.read(Uuid::nil(), id).await?.ok_or(AppError::NotFound)?;
     if writes && !version_ok(req.expected_version, stored.version) {
         return Err(AppError::Conflict("document was modified by another write; re-read and retry"));
     }
@@ -135,7 +118,7 @@ pub async fn run_command(
     let ctx = DocCtx::open(&stored.bytes)
         .map_err(|_| AppError::Internal(anyhow::anyhow!("stored document failed to parse")))?;
     let result = reg
-        .dispatch(&ctx, &req.command, req.params, can_edit)
+        .dispatch(&ctx, &req.command, req.params, writes)
         .await
         .map_err(map_cmd_err)?;
 
@@ -144,15 +127,8 @@ pub async fn run_command(
         let bytes = ctx
             .serialize()
             .map_err(|e| AppError::Internal(anyhow::anyhow!("re-serialize failed: {e:?}")))?;
-        let page_count = ctx.page_count();
-        match st
-            .store
-            .write(
-                user.tenant_id,
-                id,
-                DocBody { bytes: &bytes, page_count },
-                stored.version,
-            )
+        match store
+            .write(Uuid::nil(), id, DocBody { bytes: &bytes }, stored.version)
             .await?
         {
             Written::Ok(v) => version = v,

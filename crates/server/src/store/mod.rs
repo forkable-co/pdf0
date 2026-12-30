@@ -11,8 +11,6 @@
 //! the store; the store enforces only tenant isolation (RLS). `version` is the
 //! rendition's optimistic-concurrency counter.
 
-pub mod docstore;
-
 use async_trait::async_trait;
 use uuid::Uuid;
 
@@ -33,8 +31,6 @@ pub struct StoredDoc {
 /// [`DocumentStore::write`], so it is not carried here.
 pub struct DocBody<'a> {
     pub bytes: &'a [u8],
-    /// Number of pages (a cheap size signal, the PDF analogue of a word count).
-    pub page_count: i32,
 }
 
 /// Outcome of a guarded [`DocumentStore::write`].

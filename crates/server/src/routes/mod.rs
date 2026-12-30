@@ -28,22 +28,9 @@ const MAX_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
 /// PNGs; FIFO eviction past it only costs a re-render.
 const RENDER_CACHE_BYTES: usize = 256 * 1024 * 1024;
 
-/// How long a tenant's built permission engine is reused before it is reloaded
-/// from Postgres. Short: a grant change invalidates the cache explicitly, so this
-/// is only a backstop (bounding how stale a check can be if an invalidation is
-/// ever missed).
-const AUTHZ_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
-
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
-    /// The document backing store (ADR 0001), now the shared content plane
-    /// adapter over [`zero_docstore`]. Covers the read/edit paths.
-    pub store: std::sync::Arc<dyn crate::store::DocumentStore>,
-    /// The content plane itself, for paths that compose a write with the app's own
-    /// writes in one transaction — document creation (document + rendition + owner
-    /// grant, atomic). Read/edit paths use `store`.
-    pub docstore: zero_docstore::DocStore,
     /// Cache of rendered page PNGs, keyed by (document, page, version, scale), so a
     /// page is rasterised once and served to every viewer until the document changes.
     pub render_cache: crate::render_cache::RenderCache,
@@ -51,8 +38,6 @@ pub struct AppState {
     /// how many execute at once, so a burst degrades gracefully instead of
     /// oversubscribing the CPU.
     pub render_pool: crate::render_pool::RenderPool,
-    /// Short-lived per-tenant cache of built permission engines.
-    pub authz: crate::authz::AuthzCache,
     /// When set, pdf0 also accepts id0-issued bearer tokens (validated against the
     /// provider's JWKS). `None` → password login only.
     pub id0: Option<std::sync::Arc<crate::id0::Verifier>>,
@@ -102,8 +87,6 @@ pub struct Integrations {
 
 pub fn router(
     pool: PgPool,
-    store: std::sync::Arc<dyn crate::store::DocumentStore>,
-    docstore: zero_docstore::DocStore,
     sessions: SessionManagerLayer<PostgresStore>,
     web_dist: &str,
     integrations: Integrations,
@@ -114,12 +97,9 @@ pub fn router(
         file0,
     } = integrations;
     let state = AppState {
-        store,
-        docstore,
         pool,
         render_cache: crate::render_cache::RenderCache::new(RENDER_CACHE_BYTES),
         render_pool: crate::render_pool::RenderPool::new(crate::render_pool::default_concurrency()),
-        authz: crate::authz::AuthzCache::new(AUTHZ_CACHE_TTL),
         id0,
         ocr_engine,
         file0,
@@ -170,10 +150,6 @@ pub fn router(
         .route("/v1/documents/{id}/pages/{page}", get(pages::page_png))
         .route("/v1/documents/{id}/inspect", get(pages::document_inspect))
         .route("/v1/documents/{id}/text", get(pages::document_text))
-        .route(
-            "/v1/documents/{id}/grants",
-            post(documents::add_grant).delete(documents::remove_grant),
-        )
         .route("/v1/commands", get(commands::list_commands))
         .route("/v1/documents/{id}/commands", post(commands::run_command))
         // Cross-app content plane: the shared file0 library, and rendering a
@@ -189,15 +165,8 @@ pub fn router(
             "/v1/file0/documents/{id}/render",
             post(crate::file0::render),
         )
-        // 1d: open a file0 document in the full editor (import a working copy from
-        // file0), and save the edited result back onto it as a `pdf` rendition.
-        .route("/v1/file0/documents/{id}/open", post(crate::file0::open))
-        .route(
-            "/v1/file0/documents/{id}/from/{working}",
-            post(crate::file0::save),
-        )
         // The live edit lock: a single editor holds a file0 PDF while editing it in
-        // place, autosaving back; the client heartbeats (POST) and releases (DELETE).
+        // place; the client heartbeats (POST) and releases (DELETE).
         .route(
             "/v1/file0/documents/{id}/lock",
             post(crate::file0::lock).delete(crate::file0::unlock),

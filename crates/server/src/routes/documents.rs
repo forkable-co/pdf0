@@ -1,11 +1,9 @@
-//! `/v1/documents` — a tenant-scoped resource with per-document sharing.
-//!
-//! RLS (`begin_tenant`) scopes every row to one tenant; the `zero-authz` engine
-//! then decides, within the tenant, which documents a user may see or manage. A
-//! document is private to its creator (its `owner`) until explicitly shared, so
-//! listing and fetching are filtered by the `view` permission, and sharing needs
-//! `manage`. The document body is stored as its original PDF bytes (round-tripped
-//! through the PdfCraft engine) plus engine-derived metadata (page count).
+//! `/v1/documents` — documents, backed entirely by **file0** (the suite's document
+//! service). pdf0 keeps no store of its own: every operation here runs against file0
+//! as the signed-in user (a per-request [`crate::file0::File0Store`] carrying their
+//! token), and file0 owns the bytes, the renditions, the version history and the
+//! per-document authorization. A document pdf0 edits is one file0 document with a
+//! `pdf` rendition; sharing is file0's own concern, not pdf0's.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -14,15 +12,14 @@ use axum::http::HeaderMap;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use uuid::Uuid;
-use zero_authz::ObjectRef;
 
 use crate::auth::require_user;
-use crate::authz;
 use crate::commands::DocCtx;
 use crate::error::{AppError, Result};
 use crate::routes::AppState;
+use crate::store::DocumentStore;
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct CreatedDocument {
@@ -56,53 +53,15 @@ fn pdf_or_blank(body: &Bytes) -> Result<(Vec<u8>, i32)> {
     Ok((bytes, pages))
 }
 
-/// Insert a new document owned by the caller; returns its id.
-pub(crate) async fn insert_owned(
-    st: &AppState,
-    user: &zero_auth::CurrentUser,
-    title: &str,
-    bytes: &[u8],
-    pages: i32,
-) -> Result<Uuid> {
-    // Compose the document, its `pdf` rendition and the owner grant in one
-    // transaction, so a created document always has an owner (the content plane's
-    // transaction-accepting methods make this atomic across the shared store and
-    // pdf0's own authz table). The rendition bytes are written to the blob store
-    // first (blob-first), so a rollback leaves no dangling metadata.
-    let meta = serde_json::json!({ "page_count": pages });
-    let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
-    let id = st
-        .docstore
-        .create_document_in(&mut tx, user.tenant_id, title)
-        .await
-        .map_err(crate::store::docstore::docstore_err)?;
-    st.docstore
-        .insert_rendition_in(
-            &mut tx,
-            user.tenant_id,
-            id,
-            zero_docstore::RenditionWrite {
-                format: crate::store::docstore::PDF,
-                bytes,
-                provenance: &zero_docstore::Provenance::source(),
-                meta: &meta,
-            },
-        )
-        .await
-        .map_err(crate::store::docstore::docstore_err)?;
-    authz::grant_user(&mut tx, user.tenant_id, authz::DOCUMENT, id, "owner", user.user_id).await?;
-    tx.commit().await?;
-    Ok(id)
-}
-
-/// `POST /v1/documents` — create a document. An empty body makes a blank one-page
-/// PDF; a non-empty body is parsed as PDF and stored. Caller becomes its `owner`.
+/// `POST /v1/documents` — create a document in file0. An empty body makes a blank
+/// one-page PDF; a non-empty body is parsed as PDF and stored. Caller becomes its
+/// owner in file0.
 #[utoipa::path(
     post, path = "/v1/documents", tag = "documents",
     request_body(content = Vec<u8>, description = "Raw PDF bytes, or empty for a blank document", content_type = "application/pdf"),
     params(("x-title" = Option<String>, Header, description = "Optional document title")),
     responses(
-        (status = 200, description = "Document stored; caller is owner", body = CreatedDocument),
+        (status = 200, description = "Document stored in file0; caller is owner", body = CreatedDocument),
         (status = 400, description = "Body is not a parseable PDF"),
         (status = 401, description = "No active session"),
     ),
@@ -113,15 +72,17 @@ pub async fn create(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<CreatedDocument>> {
-    let user = require_user(&session).await?;
+    require_user(&session).await?;
     let (bytes, pages) = pdf_or_blank(&body)?;
     let title = title_from_headers(&headers).unwrap_or_else(|| "Untitled.pdf".to_string());
-    let id = insert_owned(&st, &user, &title, &bytes, pages).await?;
-    Ok(Json(CreatedDocument { id, title, pages, byte_len: bytes.len(), version: 1 }))
+    let byte_len = bytes.len();
+    let store = crate::file0::store_for(&st, &session).await?;
+    let id = store.create(&title, bytes).await?;
+    Ok(Json(CreatedDocument { id, title, pages, byte_len, version: 1 }))
 }
 
-/// `POST /v1/documents/import` — import an uploaded PDF (a non-empty body is
-/// required). Equivalent to `create` with bytes, named for clarity at the call
+/// `POST /v1/documents/import` — import an uploaded PDF into file0 (a non-empty body
+/// is required). Equivalent to `create` with bytes, named for clarity at the call
 /// site; the title defaults from `x-filename`.
 #[utoipa::path(
     post, path = "/v1/documents/import", tag = "documents",
@@ -131,7 +92,7 @@ pub async fn create(
         ("x-filename" = Option<String>, Header, description = "Original file name (used as the title if x-title is absent)"),
     ),
     responses(
-        (status = 200, description = "Document stored; caller is owner", body = CreatedDocument),
+        (status = 200, description = "Document stored in file0; caller is owner", body = CreatedDocument),
         (status = 400, description = "Body is empty or not a parseable PDF"),
         (status = 401, description = "No active session"),
     ),
@@ -142,7 +103,7 @@ pub async fn import(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<CreatedDocument>> {
-    let user = require_user(&session).await?;
+    require_user(&session).await?;
     if body.is_empty() {
         return Err(AppError::BadRequest("import requires a PDF body"));
     }
@@ -150,13 +111,15 @@ pub async fn import(
     let title = title_from_headers(&headers)
         .or_else(|| header_str(&headers, "x-filename"))
         .unwrap_or_else(|| "Untitled.pdf".to_string());
-    let id = insert_owned(&st, &user, &title, &bytes, pages).await?;
-    Ok(Json(CreatedDocument { id, title, pages, byte_len: bytes.len(), version: 1 }))
+    let byte_len = bytes.len();
+    let store = crate::file0::store_for(&st, &session).await?;
+    let id = store.create(&title, bytes).await?;
+    Ok(Json(CreatedDocument { id, title, pages, byte_len, version: 1 }))
 }
 
 /// `POST /v1/documents/{id}/compare` body — compare the document at `{id}` (the
-/// newer revision) against another stored document (the older one), chosen from
-/// the tenant's list. The caller must be able to `view` both.
+/// newer revision) against another file0 document (the older one). The caller must
+/// be able to `view` both (enforced by file0).
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct CompareReq {
     /// The older revision to compare against, by id.
@@ -173,7 +136,7 @@ pub struct CompareUploadQuery {
 }
 
 /// The stored result of a Compare: a new PDF — the newer document with every
-/// difference marked as a review comment — owned by the caller, plus the
+/// difference marked as a review comment — owned by the caller in file0, plus the
 /// engine's change summary.
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct CompareResult {
@@ -217,16 +180,15 @@ fn compare_result(id: Uuid, title: String, pages: i32, byte_len: usize, summary:
     }
 }
 
-/// `POST /v1/documents/{id}/compare` — compare `{id}` (newer) against another
-/// stored document (older) and store the marked-up result as a new document.
-/// Mirrors word0's Compare: the result is a new document owned by the caller,
-/// with the revised side picked from the tenant's list.
+/// `POST /v1/documents/{id}/compare` — compare `{id}` (newer) against another file0
+/// document (older) and store the marked-up result as a new file0 document owned by
+/// the caller. Mirrors word0's Compare.
 #[utoipa::path(
     post, path = "/v1/documents/{id}/compare", tag = "documents",
     params(("id" = Uuid, Path, description = "The newer document's id")),
     request_body = CompareReq,
     responses(
-        (status = 200, description = "Result stored; caller is owner", body = CompareResult),
+        (status = 200, description = "Result stored in file0; caller is owner", body = CompareResult),
         (status = 400, description = "A document is not a parseable PDF"),
         (status = 404, description = "The newer or older document is not viewable by the caller"),
         (status = 401, description = "No active session"),
@@ -238,25 +200,14 @@ pub async fn compare(
     Path(id): Path<Uuid>,
     Json(req): Json<CompareReq>,
 ) -> Result<Json<CompareResult>> {
-    let user = require_user(&session).await?;
-    let (new_title, new_bytes, old_bytes) = {
-        let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
-        let engine = authz::engine_for(&st.authz, &mut tx, user.tenant_id).await?;
-        for did in [id, req.other_id] {
-            let obj = ObjectRef::new(authz::DOCUMENT, did);
-            if !engine.check(user.tenant_id, user.user_id, authz::VIEW, &obj) {
-                return Err(AppError::NotFound);
-            }
-        }
-        tx.commit().await?;
-        let newer = st.store.read(user.tenant_id, id).await?.ok_or(AppError::NotFound)?;
-        let older = st.store.read(user.tenant_id, req.other_id).await?.ok_or(AppError::NotFound)?;
-        (newer.title, newer.bytes, older.bytes)
-    };
-    let (bytes, pages, summary) = run_compare(&st, new_bytes, old_bytes).await?;
-    let title = req.title.unwrap_or_else(|| format!("Compare: {new_title}"));
+    require_user(&session).await?;
+    let store = crate::file0::store_for(&st, &session).await?;
+    let newer = store.read(Uuid::nil(), id).await?.ok_or(AppError::NotFound)?;
+    let older = store.read(Uuid::nil(), req.other_id).await?.ok_or(AppError::NotFound)?;
+    let (bytes, pages, summary) = run_compare(&st, newer.bytes, older.bytes).await?;
+    let title = req.title.unwrap_or_else(|| format!("Compare: {}", newer.title));
     let byte_len = bytes.len();
-    let new_id = insert_owned(&st, &user, &title, &bytes, pages).await?;
+    let new_id = store.create(&title, bytes).await?;
     Ok(Json(compare_result(new_id, title, pages, byte_len, &summary)))
 }
 
@@ -268,7 +219,7 @@ pub async fn compare(
     params(("id" = Uuid, Path, description = "The newer document's id"), CompareUploadQuery),
     request_body(content = Vec<u8>, description = "Raw PDF bytes of the older revision", content_type = "application/pdf"),
     responses(
-        (status = 200, description = "Result stored; caller is owner", body = CompareResult),
+        (status = 200, description = "Result stored in file0; caller is owner", body = CompareResult),
         (status = 400, description = "A document is not a parseable PDF"),
         (status = 404, description = "The newer document is not viewable by the caller"),
         (status = 401, description = "No active session"),
@@ -281,25 +232,16 @@ pub async fn compare_upload(
     Query(q): Query<CompareUploadQuery>,
     body: Bytes,
 ) -> Result<Json<CompareResult>> {
-    let user = require_user(&session).await?;
+    require_user(&session).await?;
     if body.is_empty() {
         return Err(AppError::BadRequest("compare upload requires a PDF body"));
     }
-    let (new_title, new_bytes) = {
-        let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
-        let engine = authz::engine_for(&st.authz, &mut tx, user.tenant_id).await?;
-        let obj = ObjectRef::new(authz::DOCUMENT, id);
-        if !engine.check(user.tenant_id, user.user_id, authz::VIEW, &obj) {
-            return Err(AppError::NotFound);
-        }
-        tx.commit().await?;
-        let newer = st.store.read(user.tenant_id, id).await?.ok_or(AppError::NotFound)?;
-        (newer.title, newer.bytes)
-    };
-    let (bytes, pages, summary) = run_compare(&st, new_bytes, body.to_vec()).await?;
-    let title = q.title.unwrap_or_else(|| format!("Compare: {new_title}"));
+    let store = crate::file0::store_for(&st, &session).await?;
+    let newer = store.read(Uuid::nil(), id).await?.ok_or(AppError::NotFound)?;
+    let (bytes, pages, summary) = run_compare(&st, newer.bytes, body.to_vec()).await?;
+    let title = q.title.unwrap_or_else(|| format!("Compare: {}", newer.title));
     let byte_len = bytes.len();
-    let new_id = insert_owned(&st, &user, &title, &bytes, pages).await?;
+    let new_id = store.create(&title, bytes).await?;
     Ok(Json(compare_result(new_id, title, pages, byte_len, &summary)))
 }
 
@@ -348,8 +290,8 @@ fn summary(d: &crate::store::DocSummary) -> DocumentSummary {
     }
 }
 
-/// `GET /v1/documents` — the documents in the caller's tenant that the caller may
-/// `view` (RLS scopes to the tenant; authz filters within it).
+/// `GET /v1/documents` — the documents in the caller's file0 library (file0 scopes
+/// the list to what the caller may view).
 #[utoipa::path(
     get, path = "/v1/documents", tag = "documents",
     responses(
@@ -358,37 +300,10 @@ fn summary(d: &crate::store::DocSummary) -> DocumentSummary {
     ),
 )]
 pub async fn list(State(st): State<AppState>, session: tower_sessions::Session) -> Result<Json<Vec<DocumentSummary>>> {
-    let user = require_user(&session).await?;
-    let engine = {
-        let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
-        let engine = authz::engine_for(&st.authz, &mut tx, user.tenant_id).await?;
-        tx.commit().await?;
-        engine
-    };
-    let docs = st
-        .store
-        .list(user.tenant_id)
-        .await?
-        .iter()
-        .filter(|d| {
-            let obj = ObjectRef::new(authz::DOCUMENT, d.id);
-            engine.check(user.tenant_id, user.user_id, authz::VIEW, &obj)
-        })
-        .map(summary)
-        .collect();
+    require_user(&session).await?;
+    let store = crate::file0::store_for(&st, &session).await?;
+    let docs = store.list(Uuid::nil()).await?.iter().map(summary).collect();
     Ok(Json(docs))
-}
-
-/// Error unless the caller may `view` the document; returns 404 (hiding existence)
-/// when they cannot, so a non-viewable document is indistinguishable from a missing
-/// one.
-pub(crate) async fn require_view(st: &AppState, user: &zero_auth::CurrentUser, id: Uuid) -> Result<()> {
-    let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
-    let engine = authz::engine_for(&st.authz, &mut tx, user.tenant_id).await?;
-    let obj = ObjectRef::new(authz::DOCUMENT, id);
-    let can_view = engine.check(user.tenant_id, user.user_id, authz::VIEW, &obj);
-    tx.commit().await?;
-    if can_view { Ok(()) } else { Err(AppError::NotFound) }
 }
 
 /// `GET /v1/documents/{id}` — one document's metadata, if the caller may view it.
@@ -405,10 +320,10 @@ pub async fn get_one(
     session: tower_sessions::Session,
     Path(id): Path<Uuid>,
 ) -> Result<Json<DocumentSummary>> {
-    let user = require_user(&session).await?;
-    require_view(&st, &user, id).await?;
-    st.store
-        .head(user.tenant_id, id)
+    require_user(&session).await?;
+    let store = crate::file0::store_for(&st, &session).await?;
+    store
+        .head(Uuid::nil(), id)
         .await?
         .as_ref()
         .map(summary)
@@ -431,9 +346,9 @@ pub async fn get_raw(
     session: tower_sessions::Session,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse> {
-    let user = require_user(&session).await?;
-    require_view(&st, &user, id).await?;
-    let doc = st.store.read(user.tenant_id, id).await?.ok_or(AppError::NotFound)?;
+    require_user(&session).await?;
+    let store = crate::file0::store_for(&st, &session).await?;
+    let doc = store.read(Uuid::nil(), id).await?.ok_or(AppError::NotFound)?;
     Ok(([(CONTENT_TYPE, "application/pdf".to_string())], doc.bytes))
 }
 
@@ -465,9 +380,9 @@ pub async fn get_download(
     Path(id): Path<Uuid>,
     Query(q): Query<DownloadQuery>,
 ) -> Result<impl IntoResponse> {
-    let user = require_user(&session).await?;
-    require_view(&st, &user, id).await?;
-    let doc = st.store.read(user.tenant_id, id).await?.ok_or(AppError::NotFound)?;
+    require_user(&session).await?;
+    let store = crate::file0::store_for(&st, &session).await?;
+    let doc = store.read(Uuid::nil(), id).await?.ok_or(AppError::NotFound)?;
     let title = doc.title;
     let stored_format = crate::format::normalize(&doc.format);
 
@@ -504,88 +419,6 @@ pub async fn get_download(
         ],
         bytes,
     ))
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-pub struct GrantReq {
-    user_id: Uuid,
-    /// One of `viewer`, `editor`, `owner`.
-    relation: String,
-}
-
-/// `POST /v1/documents/{id}/grants` — grant a user a relation on the document.
-/// Requires the caller to hold `manage` (i.e. be an owner).
-#[utoipa::path(
-    post, path = "/v1/documents/{id}/grants", tag = "documents",
-    params(("id" = Uuid, Path, description = "Document id")),
-    request_body = GrantReq,
-    responses(
-        (status = 200, description = "Grant applied"),
-        (status = 400, description = "Unknown relation"),
-        (status = 403, description = "Caller lacks manage"),
-        (status = 404, description = "Not found or not viewable"),
-    ),
-)]
-pub async fn add_grant(
-    State(st): State<AppState>,
-    session: tower_sessions::Session,
-    Path(id): Path<Uuid>,
-    Json(req): Json<GrantReq>,
-) -> Result<Json<Value>> {
-    if !authz::GRANTABLE.contains(&req.relation.as_str()) {
-        return Err(AppError::BadRequest("relation must be viewer, editor or owner"));
-    }
-    let user = require_user(&session).await?;
-    let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
-    require_manage(&mut tx, &user, id).await?;
-    authz::grant_user(&mut tx, user.tenant_id, authz::DOCUMENT, id, &req.relation, req.user_id).await?;
-    tx.commit().await?;
-    st.authz.invalidate(user.tenant_id);
-    Ok(Json(json!({ "ok": true })))
-}
-
-/// `DELETE /v1/documents/{id}/grants` — revoke a user's relation. Requires `manage`.
-#[utoipa::path(
-    delete, path = "/v1/documents/{id}/grants", tag = "documents",
-    params(("id" = Uuid, Path, description = "Document id")),
-    request_body = GrantReq,
-    responses(
-        (status = 200, description = "Grant revoked"),
-        (status = 403, description = "Caller lacks manage"),
-        (status = 404, description = "Not found or not viewable"),
-    ),
-)]
-pub async fn remove_grant(
-    State(st): State<AppState>,
-    session: tower_sessions::Session,
-    Path(id): Path<Uuid>,
-    Json(req): Json<GrantReq>,
-) -> Result<Json<Value>> {
-    let user = require_user(&session).await?;
-    let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
-    require_manage(&mut tx, &user, id).await?;
-    authz::revoke_user(&mut tx, authz::DOCUMENT, id, &req.relation, req.user_id).await?;
-    tx.commit().await?;
-    st.authz.invalidate(user.tenant_id);
-    Ok(Json(json!({ "ok": true })))
-}
-
-/// Error unless the caller may `manage` the document. 404 (not 403) when they
-/// cannot even view it, so the endpoint does not confirm the document exists.
-async fn require_manage(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    user: &zero_auth::CurrentUser,
-    doc_id: Uuid,
-) -> Result<()> {
-    let engine = authz::load_engine(tx, user.tenant_id).await?;
-    let obj = ObjectRef::new(authz::DOCUMENT, doc_id);
-    if engine.check(user.tenant_id, user.user_id, authz::MANAGE, &obj) {
-        Ok(())
-    } else if engine.check(user.tenant_id, user.user_id, authz::VIEW, &obj) {
-        Err(AppError::Forbidden)
-    } else {
-        Err(AppError::NotFound)
-    }
 }
 
 /// A title from an optional `X-Title` header, if present and non-empty.
