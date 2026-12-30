@@ -196,6 +196,12 @@ pub fn router(
             "/v1/file0/documents/{id}/from/{working}",
             post(crate::file0::save),
         )
+        // The live edit lock: a single editor holds a file0 PDF while editing it in
+        // place, autosaving back; the client heartbeats (POST) and releases (DELETE).
+        .route(
+            "/v1/file0/documents/{id}/lock",
+            post(crate::file0::lock).delete(crate::file0::unlock),
+        )
         .fallback(spa_fallback)
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
         // Runs inside the session layer (so `Session` is available): when id0 is

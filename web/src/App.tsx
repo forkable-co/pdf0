@@ -191,6 +191,57 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
   const [file0Edit, setFile0Edit] = useState<{ doc: DocumentSummary; file0Id: string } | null>(null);
   const [ocrEnabled, setOcrEnabled] = useState(false);
 
+  // Live edit-in-place: while a file0 document is open in the editor we hold its
+  // edit lock and stream edits back to file0 — autosaving on change (debounced,
+  // coalesced) rather than only on close, and heartbeating the lease so it never
+  // lapses mid-session. The lock is taken by `…/open` and released by `finishEdit`.
+  const autosaveTimer = useRef<number | null>(null);
+  const autosaveInFlight = useRef(false);
+  const autosavePending = useRef(false);
+
+  const saveFile0 = useCallback(async (fe: { doc: DocumentSummary; file0Id: string }) => {
+    // Coalesce overlapping saves: a change during an in-flight save re-runs once it
+    // returns, so file0 always ends on the latest bytes without piling up requests.
+    if (autosaveInFlight.current) {
+      autosavePending.current = true;
+      return;
+    }
+    autosaveInFlight.current = true;
+    try {
+      do {
+        autosavePending.current = false;
+        await fetch(`/v1/file0/documents/${fe.file0Id}/from/${fe.doc.id}`, {
+          method: "POST",
+          credentials: "include",
+        });
+      } while (autosavePending.current);
+    } catch {
+      /* best-effort; the next change or the close save-back retries */
+    } finally {
+      autosaveInFlight.current = false;
+    }
+  }, []);
+
+  const scheduleAutosave = useCallback(
+    (fe: { doc: DocumentSummary; file0Id: string }) => {
+      if (autosaveTimer.current) window.clearTimeout(autosaveTimer.current);
+      autosaveTimer.current = window.setTimeout(() => void saveFile0(fe), 1500);
+    },
+    [saveFile0],
+  );
+
+  // Heartbeat the edit lease while the file0 editor is open (file0's lease is 60s).
+  useEffect(() => {
+    if (!file0Edit) return;
+    const id = window.setInterval(() => {
+      void fetch(`/v1/file0/documents/${file0Edit.file0Id}/lock`, {
+        method: "POST",
+        credentials: "include",
+      });
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, [file0Edit]);
+
   // Deployment capabilities (OCR is off unless the operator provisioned models).
   useEffect(() => {
     capabilities().then((c) => setOcrEnabled(c.ocr)).catch(() => setOcrEnabled(false));
@@ -232,9 +283,11 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
     onSignOut();
   }
 
-  // Open a file0 document in the full editor: import a working copy from file0
-  // (bytes stay server-side), then edit it with pdf0's normal command API. Falls
-  // back to the read-only viewer if the document isn't an editable PDF.
+  // Open a file0 document in the full editor: take its edit lock and import a
+  // working copy from file0 (bytes stay server-side), then edit it with pdf0's
+  // normal command API while autosaving back to file0 live. Falls back to the
+  // read-only viewer if the document isn't an editable PDF or is locked by another
+  // editor (409).
   const startEdit = useCallback(async (doc: SuiteDoc) => {
     setFile0Choice(null);
     const r = await fetch(`/v1/file0/documents/${doc.id}/open`, {
@@ -252,11 +305,15 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
     else setFile0View(doc);
   }, []);
 
-  // Leaving the editor saves the working copy back onto the file0 document as a new
-  // `pdf` rendition version (save-on-close; file0 keeps the history).
+  // Leaving the editor: flush any pending autosave as a final save-back, then
+  // release the edit lock so another editor can take over. file0 keeps the history.
   const finishEdit = useCallback(async () => {
     const fe = file0Edit;
     if (fe) {
+      if (autosaveTimer.current) {
+        window.clearTimeout(autosaveTimer.current);
+        autosaveTimer.current = null;
+      }
       try {
         await fetch(`/v1/file0/documents/${fe.file0Id}/from/${fe.doc.id}`, {
           method: "POST",
@@ -264,6 +321,14 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
         });
       } catch {
         /* best-effort save-back; the working copy remains in pdf0 */
+      }
+      try {
+        await fetch(`/v1/file0/documents/${fe.file0Id}/lock`, {
+          method: "DELETE",
+          credentials: "include",
+        });
+      } catch {
+        /* best-effort release; file0's lease expires on its own if this is lost */
       }
     }
     setFile0Edit(null);
@@ -301,7 +366,7 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
           doc={file0Edit.doc}
           ocrEnabled={ocrEnabled}
           onBack={finishEdit}
-          onChanged={() => {}}
+          onChanged={() => scheduleAutosave(file0Edit)}
           onOpenDoc={async () => {}}
         />
       ) : file0View ? (
