@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { autoMountSupportWidget } from "@forkable-co/ui";
 import App from "./App";
 import { LocaleProvider } from "./i18n";
 // Brand type system, bundled (self-hosted, no external request): IBM Plex Sans
@@ -22,6 +23,9 @@ import "@forkable-co/tokens/tokens.css";
 import "./brand.css";
 import "@forkable-co/ui/ui.css";
 import "./app.css";
+
+// Suite monitor widget: mounts type0's helpdesk/telemetry widget; no-op unless configured.
+autoMountSupportWidget();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
