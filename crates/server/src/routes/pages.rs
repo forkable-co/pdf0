@@ -15,28 +15,22 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use tower_sessions::Session;
 use uuid::Uuid;
-use zero_authz::ObjectRef;
 
 use crate::auth::require_user;
-use crate::authz;
 use crate::commands::DocCtx;
 use crate::error::{AppError, Result};
 use crate::render_cache::RenderKey;
 use crate::routes::AppState;
+use crate::store::DocumentStore;
 
-/// Load the stored document after a `view` check (404 if the caller can't see it
-/// or it doesn't exist). Returns the bytes and the stored version.
-async fn load_viewable(st: &AppState, user: &zero_auth::CurrentUser, id: Uuid) -> Result<(Vec<u8>, i64)> {
-    let mut tx = zero_tenant::begin_tenant(&st.pool, user.tenant_id).await?;
-    let engine = authz::engine_for(&st.authz, &mut tx, user.tenant_id).await?;
-    let obj = ObjectRef::new(authz::DOCUMENT, id);
-    let can_view = engine.check(user.tenant_id, user.user_id, authz::VIEW, &obj);
-    tx.commit().await?;
-    if !can_view {
-        return Err(AppError::NotFound);
-    }
-    let stored = st.store.read(user.tenant_id, id).await?.ok_or(AppError::NotFound)?;
+/// Load the document's viewable bytes from file0 as the caller (file0 answers 404
+/// when the caller cannot see it or it does not exist). Returns the bytes and the
+/// rendition version the viewer cache-busts on.
+async fn load_viewable(st: &AppState, session: &Session, id: Uuid) -> Result<(Vec<u8>, i64)> {
+    let store = crate::file0::store_for(st, session).await?;
+    let stored = store.read(Uuid::nil(), id).await?.ok_or(AppError::NotFound)?;
     Ok((stored.bytes, stored.version))
 }
 
@@ -63,8 +57,8 @@ pub async fn page_info(
     session: tower_sessions::Session,
     Path(id): Path<Uuid>,
 ) -> Result<axum::Json<PageInfo>> {
-    let user = require_user(&session).await?;
-    let (bytes, version) = load_viewable(&st, &user, id).await?;
+    require_user(&session).await?;
+    let (bytes, version) = load_viewable(&st, &session, id).await?;
     let count = st
         .render_pool
         .run(move || DocCtx::open(&bytes).map(|c| c.page_count()))
@@ -108,12 +102,12 @@ pub async fn page_png(
     Path((id, page)): Path<(Uuid, u32)>,
     Query(q): Query<PageQuery>,
 ) -> Result<impl IntoResponse> {
-    let user = require_user(&session).await?;
+    require_user(&session).await?;
     if page < 1 {
         return Err(AppError::NotFound);
     }
     let dpi = q.dpi.filter(|d| d.is_finite()).unwrap_or(DEFAULT_DPI).clamp(MIN_DPI, MAX_DPI);
-    let (bytes, version) = load_viewable(&st, &user, id).await?;
+    let (bytes, version) = load_viewable(&st, &session, id).await?;
 
     let key = RenderKey {
         doc: id,
@@ -160,8 +154,8 @@ pub async fn document_inspect(
     session: tower_sessions::Session,
     Path(id): Path<Uuid>,
 ) -> Result<axum::Json<serde_json::Value>> {
-    let user = require_user(&session).await?;
-    let (bytes, _version) = load_viewable(&st, &user, id).await?;
+    require_user(&session).await?;
+    let (bytes, _version) = load_viewable(&st, &session, id).await?;
     let model = st
         .render_pool
         .run(move || DocCtx::open(&bytes).and_then(|c| c.inspect().map_err(|e| format!("{e:?}"))))
@@ -196,8 +190,8 @@ pub async fn document_text(
     Path(id): Path<Uuid>,
     Query(q): Query<TextQuery>,
 ) -> Result<axum::Json<serde_json::Value>> {
-    let user = require_user(&session).await?;
-    let (bytes, _version) = load_viewable(&st, &user, id).await?;
+    require_user(&session).await?;
+    let (bytes, _version) = load_viewable(&st, &session, id).await?;
     let pages: Option<Vec<u64>> = q.pages.as_deref().map(|s| {
         s.split(',').filter_map(|p| p.trim().parse::<u64>().ok()).collect()
     });

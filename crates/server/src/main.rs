@@ -12,7 +12,6 @@
 #![forbid(unsafe_code)]
 
 mod auth;
-mod authz;
 mod commands;
 mod config;
 mod error;
@@ -64,73 +63,6 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("running migrations")?;
 
-    // The shared content plane (0-libs `zero-docstore`) backs document storage.
-    // Metadata is always Postgres under RLS; the blob backend for the bytes is
-    // chosen by `BLOB_BACKEND` (pg default · fs · s3 · webdav). Several suite apps
-    // sharing one plane must agree on the backend (see `config::BlobConfig`).
-    let blobs: std::sync::Arc<dyn zero_docstore::BlobStore> = match &cfg.blob {
-        config::BlobConfig::Postgres => {
-            tracing::info!("blob storage: Postgres (turnkey; bytes in the database)");
-            std::sync::Arc::new(zero_docstore::PgBlobStore::new(pool.clone()))
-        }
-        config::BlobConfig::Fs { root } => {
-            std::fs::create_dir_all(root)
-                .with_context(|| format!("creating blob directory {root}"))?;
-            let op = opendal::Operator::new(opendal::services::Fs::default().root(root))
-                .context("building the filesystem blob store")?;
-            tracing::info!("blob storage: filesystem at {root}");
-            std::sync::Arc::new(zero_docstore::OpenDalBlobStore::new(op))
-        }
-        config::BlobConfig::S3 {
-            bucket,
-            region,
-            endpoint,
-            access_key_id,
-            secret_access_key,
-            root,
-        } => {
-            let mut b = opendal::services::S3::default().bucket(bucket);
-            if let Some(r) = region {
-                b = b.region(r);
-            }
-            if let Some(e) = endpoint {
-                b = b.endpoint(e);
-            }
-            if let (Some(k), Some(s)) = (access_key_id, secret_access_key) {
-                b = b.access_key_id(k).secret_access_key(s);
-            }
-            if let Some(p) = root {
-                b = b.root(p);
-            }
-            let op = opendal::Operator::new(b).context("building the S3 blob store")?;
-            tracing::info!("blob storage: S3 bucket {bucket}");
-            std::sync::Arc::new(zero_docstore::OpenDalBlobStore::new(op))
-        }
-        config::BlobConfig::WebDav {
-            endpoint,
-            username,
-            password,
-            root,
-        } => {
-            let mut b = opendal::services::Webdav::default().endpoint(endpoint);
-            if let Some(u) = username {
-                b = b.username(u);
-            }
-            if let Some(pw) = password {
-                b = b.password(pw);
-            }
-            if let Some(p) = root {
-                b = b.root(p);
-            }
-            let op = opendal::Operator::new(b).context("building the WebDAV blob store")?;
-            tracing::info!("blob storage: WebDAV at {endpoint}");
-            std::sync::Arc::new(zero_docstore::OpenDalBlobStore::new(op))
-        }
-    };
-    let docstore = zero_docstore::DocStore::new(pool.clone(), blobs);
-    let store: std::sync::Arc<dyn store::DocumentStore> =
-        std::sync::Arc::new(store::docstore::SharedStore::new(docstore.clone()));
-
     // Optional id0 client path: when id0's JWKS is configured, pdf0 also accepts
     // id0 bearer tokens. Default: off, password login only.
     let id0 = match cfg.id0.as_ref() {
@@ -178,8 +110,6 @@ async fn main() -> anyhow::Result<()> {
     let sessions = routes::session_layer(&pool, cfg.secure_cookies).await?;
     let app = routes::router(
         pool,
-        store,
-        docstore,
         sessions,
         &cfg.web_dist,
         routes::Integrations {

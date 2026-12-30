@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Backstage,
-  BackstageDoc,
-  BackstageDocs,
   BackstageSectionHead,
   Button,
   CyclingGreeting,
@@ -181,66 +179,30 @@ function SignIn({ onIn }: { onIn: (email: string) => void }) {
 
 function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void }) {
   const [docs, setDocs] = useState<DocumentSummary[]>([]);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [file0View, setFile0View] = useState<SuiteDoc | null>(null);
-  // A file0 document the user picked but hasn't yet chosen View vs Edit for (the
-  // deep-link lands here, so "open a PDF from file0" is never a dead reader).
-  const [file0Choice, setFile0Choice] = useState<SuiteDoc | null>(null);
-  // A file0 document opened in the full editor (1d): the pdf0 working copy the
-  // editor operates on, plus the file0 document to save back onto.
-  const [file0Edit, setFile0Edit] = useState<{ doc: DocumentSummary; file0Id: string } | null>(null);
+  // The document open in the full editor. pdf0 keeps no store of its own: this is a
+  // file0 document, edited in place — every command writes a new `pdf` rendition
+  // back to file0, and we hold file0's edit lock for the session (single-editor).
+  const [editing, setEditing] = useState<DocumentSummary | null>(null);
+  // A file0 document open read-only (the viewer), or picked from the deep-link but
+  // not yet View-vs-Edit resolved (so "open a PDF" is never a dead reader).
+  const [viewing, setViewing] = useState<SuiteDoc | null>(null);
+  const [choice, setChoice] = useState<SuiteDoc | null>(null);
   const [ocrEnabled, setOcrEnabled] = useState(false);
 
-  // Live edit-in-place: while a file0 document is open in the editor we hold its
-  // edit lock and stream edits back to file0 — autosaving on change (debounced,
-  // coalesced) rather than only on close, and heartbeating the lease so it never
-  // lapses mid-session. The lock is taken by `…/open` and released by `finishEdit`.
-  const autosaveTimer = useRef<number | null>(null);
-  const autosaveInFlight = useRef(false);
-  const autosavePending = useRef(false);
-
-  const saveFile0 = useCallback(async (fe: { doc: DocumentSummary; file0Id: string }) => {
-    // Coalesce overlapping saves: a change during an in-flight save re-runs once it
-    // returns, so file0 always ends on the latest bytes without piling up requests.
-    if (autosaveInFlight.current) {
-      autosavePending.current = true;
-      return;
-    }
-    autosaveInFlight.current = true;
-    try {
-      do {
-        autosavePending.current = false;
-        await fetch(`/v1/file0/documents/${fe.file0Id}/from/${fe.doc.id}`, {
-          method: "POST",
-          credentials: "include",
-        });
-      } while (autosavePending.current);
-    } catch {
-      /* best-effort; the next change or the close save-back retries */
-    } finally {
-      autosaveInFlight.current = false;
-    }
-  }, []);
-
-  const scheduleAutosave = useCallback(
-    (fe: { doc: DocumentSummary; file0Id: string }) => {
-      if (autosaveTimer.current) window.clearTimeout(autosaveTimer.current);
-      autosaveTimer.current = window.setTimeout(() => void saveFile0(fe), 1500);
-    },
-    [saveFile0],
-  );
-
-  // Heartbeat the edit lease while the file0 editor is open (file0's lease is 60s).
+  // Hold (and heartbeat) the edit lease while a document is open in the editor, and
+  // release it when the editor closes or switches documents — file0's lease is 60s,
+  // so a 30s heartbeat keeps it; the cleanup runs on every change of `editing`.
   useEffect(() => {
-    if (!file0Edit) return;
-    const id = window.setInterval(() => {
-      void fetch(`/v1/file0/documents/${file0Edit.file0Id}/lock`, {
-        method: "POST",
-        credentials: "include",
-      });
+    if (!editing) return;
+    const id = editing.id;
+    const h = window.setInterval(() => {
+      void fetch(`/v1/file0/documents/${id}/lock`, { method: "POST", credentials: "include" });
     }, 30000);
-    return () => window.clearInterval(id);
-  }, [file0Edit]);
+    return () => {
+      window.clearInterval(h);
+      void fetch(`/v1/file0/documents/${id}/lock`, { method: "DELETE", credentials: "include" });
+    };
+  }, [editing]);
 
   // Deployment capabilities (OCR is off unless the operator provisioned models).
   useEffect(() => {
@@ -256,23 +218,54 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
     refresh();
   }, [refresh]);
 
+  // Open a document in the editor, editing the file0 document in place: take its
+  // edit lock, then load its real metadata (version/page count) to seed the editor.
+  // A 409 means another editor holds it — fall back to the read-only viewer rather
+  // than clobbering them; a non-PDF or unreadable document does the same.
+  const openForEdit = useCallback(async (id: string, title?: string) => {
+    setChoice(null);
+    const lock = await fetch(`/v1/file0/documents/${id}/lock`, {
+      method: "POST",
+      credentials: "include",
+    });
+    if (!lock.ok) {
+      setViewing({ id, title: title ?? id, created_at: "" });
+      return;
+    }
+    const { data } = await api.GET("/v1/documents/{id}", { params: { path: { id } } });
+    if (data) {
+      setEditing(data);
+    } else {
+      await fetch(`/v1/file0/documents/${id}/lock`, { method: "DELETE", credentials: "include" });
+      setViewing({ id, title: title ?? id, created_at: "" });
+    }
+  }, []);
+
+  // Leaving the editor: clearing `editing` releases the lock (effect cleanup) and
+  // refreshes the library. Each command already persisted to file0, so there is no
+  // separate save.
+  const closeEdit = useCallback(() => {
+    setEditing(null);
+    void refresh();
+  }, [refresh]);
+
   // Deep-link: the shell routes "open a PDF that lives in file0" here as
   // `/app/?open=<file0-doc-id>` (see id0.rs `enter`). Resolve the document's title
-  // from the suite library and offer View vs Edit (never a dead reader), then strip
-  // the param so a reload doesn't re-trigger it.
+  // and offer View vs Edit (never a dead reader), then strip the param so a reload
+  // doesn't re-trigger it.
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("open");
     if (!id) return;
     window.history.replaceState(null, "", window.location.pathname);
     let live = true;
-    fetch("/v1/file0/documents", { credentials: "include" })
-      .then((r) => (r.ok ? (r.json() as Promise<SuiteDoc[]>) : []))
+    fetch("/v1/documents", { credentials: "include" })
+      .then((r) => (r.ok ? (r.json() as Promise<DocumentSummary[]>) : []))
       .then((items) => {
         if (!live) return;
         const found = items.find((d) => d.id === id);
-        setFile0Choice(found ?? { id, title: id, created_at: "" });
+        setChoice({ id, title: found?.title ?? id, created_at: "" });
       })
-      .catch(() => live && setFile0Choice({ id, title: id, created_at: "" }));
+      .catch(() => live && setChoice({ id, title: id, created_at: "" }));
     return () => {
       live = false;
     };
@@ -282,59 +275,6 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
     await api.POST("/v1/auth/logout");
     onSignOut();
   }
-
-  // Open a file0 document in the full editor: take its edit lock and import a
-  // working copy from file0 (bytes stay server-side), then edit it with pdf0's
-  // normal command API while autosaving back to file0 live. Falls back to the
-  // read-only viewer if the document isn't an editable PDF or is locked by another
-  // editor (409).
-  const startEdit = useCallback(async (doc: SuiteDoc) => {
-    setFile0Choice(null);
-    const r = await fetch(`/v1/file0/documents/${doc.id}/open`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "x-title": doc.title || "" },
-    });
-    if (!r.ok) {
-      setFile0View(doc);
-      return;
-    }
-    const { working_id } = (await r.json()) as { working_id: string };
-    const { data } = await api.GET("/v1/documents/{id}", { params: { path: { id: working_id } } });
-    if (data) setFile0Edit({ doc: data, file0Id: doc.id });
-    else setFile0View(doc);
-  }, []);
-
-  // Leaving the editor: flush any pending autosave as a final save-back, then
-  // release the edit lock so another editor can take over. file0 keeps the history.
-  const finishEdit = useCallback(async () => {
-    const fe = file0Edit;
-    if (fe) {
-      if (autosaveTimer.current) {
-        window.clearTimeout(autosaveTimer.current);
-        autosaveTimer.current = null;
-      }
-      try {
-        await fetch(`/v1/file0/documents/${fe.file0Id}/from/${fe.doc.id}`, {
-          method: "POST",
-          credentials: "include",
-        });
-      } catch {
-        /* best-effort save-back; the working copy remains in pdf0 */
-      }
-      try {
-        await fetch(`/v1/file0/documents/${fe.file0Id}/lock`, {
-          method: "DELETE",
-          credentials: "include",
-        });
-      } catch {
-        /* best-effort release; file0's lease expires on its own if this is lost */
-      }
-    }
-    setFile0Edit(null);
-  }, [file0Edit]);
-
-  const openDoc = docs.find((d) => d.id === openId) ?? null;
 
   return (
     <div className="app">
@@ -348,47 +288,34 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
           onSignOut={signOut}
         />
       )}
-      {openDoc ? (
+      {editing ? (
         <Editor
-          key={openDoc.id}
-          doc={openDoc}
+          key={editing.id}
+          doc={editing}
           ocrEnabled={ocrEnabled}
-          onBack={() => setOpenId(null)}
+          onBack={closeEdit}
           onChanged={refresh}
-          onOpenDoc={async (id) => {
-            await refresh();
-            setOpenId(id);
-          }}
+          onOpenDoc={(id) => void openForEdit(id)}
         />
-      ) : file0Edit ? (
-        <Editor
-          key={file0Edit.doc.id}
-          doc={file0Edit.doc}
-          ocrEnabled={ocrEnabled}
-          onBack={finishEdit}
-          onChanged={() => scheduleAutosave(file0Edit)}
-          onOpenDoc={async () => {}}
-        />
-      ) : file0View ? (
-        <FileViewer doc={file0View} onBack={() => setFile0View(null)} />
-      ) : file0Choice ? (
+      ) : viewing ? (
+        <FileViewer doc={viewing} onBack={() => setViewing(null)} />
+      ) : choice ? (
         <OpenChoice
-          doc={file0Choice}
+          doc={choice}
           onView={() => {
-            const d = file0Choice;
-            setFile0Choice(null);
-            setFile0View(d);
+            const d = choice;
+            setChoice(null);
+            setViewing(d);
           }}
-          onEdit={() => void startEdit(file0Choice)}
-          onCancel={() => setFile0Choice(null)}
+          onEdit={() => void openForEdit(choice.id, choice.title)}
+          onCancel={() => setChoice(null)}
         />
       ) : (
         <Library
           docs={docs}
-          onOpen={setOpenId}
+          onEdit={(id, title) => void openForEdit(id, title)}
+          onView={(d) => setViewing(d)}
           onRefresh={refresh}
-          onViewFile0={setFile0View}
-          onEditFile0={(d) => void startEdit(d)}
         />
       )}
     </div>
@@ -397,19 +324,16 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
 
 function Library({
   docs,
-  onOpen,
+  onEdit,
+  onView,
   onRefresh,
-  onViewFile0,
-  onEditFile0,
 }: {
   docs: DocumentSummary[];
-  onOpen: (id: string) => void;
+  onEdit: (id: string, title?: string) => void;
+  onView: (doc: SuiteDoc) => void;
   onRefresh: () => Promise<DocumentSummary[]>;
-  onViewFile0: (doc: SuiteDoc) => void;
-  onEditFile0: (doc: SuiteDoc) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [pane, setPane] = useState<"home" | "open">("home");
   const fileRef = useRef<HTMLInputElement>(null);
 
   async function upload(file: File) {
@@ -419,9 +343,9 @@ function Library({
         body: (await file.arrayBuffer()) as unknown as never,
         headers: { "content-type": "application/pdf", "x-filename": file.name },
       });
-      const docs = await onRefresh();
+      await onRefresh();
       const id = (created.data as { id?: string } | undefined)?.id;
-      if (id && docs.some((d) => d.id === id)) onOpen(id);
+      if (id) onEdit(id, file.name);
     } finally {
       setBusy(false);
     }
@@ -443,137 +367,54 @@ function Library({
       </div>
     </>
   );
-  const recent =
+
+  // The library is file0's — pdf0 keeps no store of its own (store retirement,
+  // 0-contrib content-plane 1d). Each row opens in the full editor (edit in place)
+  // or the read-only viewer.
+  const library =
     docs.length === 0 ? (
-      <p className="empty">{t("No documents yet — import a PDF to begin.")}</p>
+      <p className="empty">{t("No documents in the suite library yet.")}</p>
     ) : (
-      <BackstageDocs>
-        {docs.map((d) => (
-          <BackstageDoc
-            key={d.id}
-            title={d.title}
-            meta={`${tn("{n} page", "{n} pages", d.page_count, { n: d.page_count })} · ${(d.byte_len / 1024).toFixed(0)} ${t("KB")}`}
-            onClick={() => onOpen(d.id)}
-          />
-        ))}
-      </BackstageDocs>
+      <section className="library-suite">
+        <ul className="doclist">
+          {docs.map((d) => (
+            <li key={d.id}>
+              <button className="doclist-open" onClick={() => onEdit(d.id, d.title)}>
+                <Icon name="doc" className="doclist-ic" />
+                <span className="doclist-main">
+                  <span className="doclist-title">{d.title}</span>
+                </span>
+              </button>
+              <Button variant="ghost" onClick={() => onView({ id: d.id, title: d.title, created_at: d.created_at })}>
+                {t("View")}
+              </Button>
+              <Button variant="primary" onClick={() => onEdit(d.id, d.title)}>
+                {t("Edit")}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </section>
     );
 
-  // Embedded in the suite shell, pdf0 does not keep its own document library — file0
-  // is the suite's store (store retirement, 0-contrib content-plane 1d). The library
-  // is file0's; opening a document offers View or Edit.
-  if (EMBEDDED) {
-    return (
-      <Backstage
-        product={t("pdf0")}
-        accent="#dc2626"
-        greeting={<CyclingGreeting />}
-        sections={[{ key: "library", label: t("Library") }]}
-        active="library"
-        onSelect={() => {}}
-      >
-        <SuiteLibrary onView={onViewFile0} onEdit={onEditFile0} showEmpty />
-      </Backstage>
-    );
-  }
-
-  // Standalone pdf0 keeps its own store (its own login, no shell): import + recent,
-  // and the suite library when file0 happens to be reachable.
   return (
     <Backstage
       product={t("pdf0")}
       accent="#dc2626"
       greeting={<CyclingGreeting />}
-      sections={[
-        { key: "home", label: t("Home") },
-        { key: "open", label: t("Open") },
-      ]}
-      active={pane}
-      onSelect={(k) => setPane(k as "home" | "open")}
+      sections={[{ key: "library", label: t("Library") }]}
+      active="library"
+      onSelect={() => {}}
     >
-      {pane === "home" && (
-        <>
-          <BackstageSectionHead title={t("Import")} />
-          {importAction}
-          <BackstageSectionHead title={t("Recent")} />
-          {recent}
-        </>
-      )}
-      {pane === "open" && (
-        <>
-          <BackstageSectionHead title={t("Import")} />
-          {importAction}
-          <BackstageSectionHead title={t("Recent")} />
-          {recent}
-          <SuiteLibrary onView={onViewFile0} onEdit={onEditFile0} />
-        </>
-      )}
+      <BackstageSectionHead title={t("Import")} />
+      {importAction}
+      <BackstageSectionHead title={t("Suite library")} />
+      {library}
     </Backstage>
   );
 }
 
 type SuiteDoc = { id: string; title: string; created_at: string };
-
-// The shared suite document library (file0), surfaced inside pdf0. file0 owns the
-// documents; pdf0 is an editor over them. Opening a document offers View (read-only,
-// in place) or Edit (the full pdf0 editor on a working copy, saved back onto the same
-// file0 document as a `pdf` rendition). Standalone (file0 unreachable) it hides
-// itself; embedded it is the library, so `showEmpty` renders an empty state instead.
-function SuiteLibrary({
-  onView,
-  onEdit,
-  showEmpty = false,
-}: {
-  onView: (doc: SuiteDoc) => void;
-  onEdit: (doc: SuiteDoc) => void;
-  showEmpty?: boolean;
-}) {
-  const [items, setItems] = useState<SuiteDoc[] | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const r = await fetch("/v1/file0/documents", { credentials: "include" });
-      setItems(r.ok ? ((await r.json()) as SuiteDoc[]) : []);
-    } catch {
-      setItems([]);
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  if (!items || items.length === 0) {
-    return showEmpty ? (
-      <>
-        <BackstageSectionHead title={t("Suite library")} />
-        <p className="empty">{t("No documents in the suite library yet.")}</p>
-      </>
-    ) : null;
-  }
-  return (
-    <section className="library-suite">
-      <BackstageSectionHead title={t("Suite library")} />
-      <ul className="doclist">
-        {items.map((d) => (
-          <li key={d.id}>
-            <button className="doclist-open" onClick={() => onEdit(d)}>
-              <Icon name="doc" className="doclist-ic" />
-              <span className="doclist-main">
-                <span className="doclist-title">{d.title}</span>
-              </span>
-            </button>
-            <Button variant="ghost" onClick={() => onView(d)}>
-              {t("View")}
-            </Button>
-            <Button variant="primary" onClick={() => onEdit(d)}>
-              {t("Edit")}
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
 
 // The View-vs-Edit choice shown when a file0 document is opened from the shell
 // deep-link, so "open a PDF from file0" lands on intent, never a dead reader.

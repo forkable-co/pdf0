@@ -16,7 +16,6 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
@@ -164,7 +163,7 @@ impl Client {
     }
 
     /// Create or replace a rendition, recording its lineage (produced-by capability
-    /// + the source it derives from).
+    /// + the source it derives from). Returns the rendition's new version.
     async fn put_rendition(
         &self,
         token: &str,
@@ -173,7 +172,7 @@ impl Client {
         bytes: Vec<u8>,
         produced_by: &str,
         derived_from: Uuid,
-    ) -> Result<()> {
+    ) -> Result<i64> {
         let resp = self
             .http
             .put(self.url(&format!("/v1/documents/{doc}/renditions/{format}")))
@@ -186,7 +185,50 @@ impl Client {
             .await
             .map_err(net)?;
         check(resp.status())?;
-        Ok(())
+        let info: RenditionInfo = resp.json().await.map_err(net)?;
+        Ok(info.version)
+    }
+
+    /// Create a new file0 document from PDF bytes (the caller becomes its owner in
+    /// file0), storing them as the `original` rendition. Returns the new document id.
+    async fn create_document(&self, token: &str, title: &str, bytes: Vec<u8>) -> Result<Uuid> {
+        let resp = self
+            .http
+            .post(self.url("/v1/documents"))
+            .bearer_auth(token)
+            .header("x-filename", title)
+            .header("x-content-type", "application/pdf")
+            .body(bytes)
+            .send()
+            .await
+            .map_err(net)?;
+        check(resp.status())?;
+        let doc: DocumentMeta = resp.json().await.map_err(net)?;
+        Ok(doc.id)
+    }
+
+    /// The id of the rendition new edits derive from (the `original` source, else the
+    /// first rendition) — recorded as a written rendition's `derived_from` lineage.
+    async fn source_rendition(&self, token: &str, doc: Uuid) -> Result<Uuid> {
+        let rends = self.list_renditions(token, doc).await?;
+        rends
+            .iter()
+            .find(|r| r.format == SOURCE)
+            .or_else(|| rends.first())
+            .map(|r| r.id)
+            .ok_or(AppError::NotFound)
+    }
+
+    /// A document's title, looked up from the caller's library listing (file0 has no
+    /// single-document metadata endpoint; the title is cosmetic for the editor).
+    async fn doc_title(&self, token: &str, doc: Uuid) -> Result<String> {
+        Ok(self
+            .list_documents(token)
+            .await?
+            .into_iter()
+            .find(|d| d.id == doc)
+            .map(|d| d.title)
+            .unwrap_or_default())
     }
 }
 
@@ -303,116 +345,13 @@ pub async fn render(
     }))
 }
 
-/// What opening a file0 document for editing produced: a pdf0 working document the
-/// full editor operates on, plus the file0 document it came from (so the client can
-/// ask to save edits back onto it).
-#[derive(Serialize, utoipa::ToSchema)]
-pub struct OpenedForEdit {
-    /// The pdf0 working document id — what the editor edits (its own store).
-    pub working_id: Uuid,
-    /// The file0 document the working copy derives from (the save-back target).
-    pub file0_id: Uuid,
-    /// Page count of the opened PDF.
-    pub pages: i64,
-}
-
-/// `POST /v1/file0/documents/{id}/open` — open a file0 document in pdf0's **full
-/// editor** (1d: edit a file0 document in place). Reads the document's viewable PDF
-/// rendition from file0 (as the end user), composes a pdf0 working document from the
-/// bytes, and returns both ids. The working document is edited with pdf0's normal
-/// command API; `…/from/{working}` writes the result back onto the file0 document.
-/// The bytes never round-trip the browser. Requires `view` on the file0 document
-/// (enforced by file0); the source must be a parseable PDF.
-#[utoipa::path(post, path = "/v1/file0/documents/{id}/open", tag = "content-plane",
-    responses(
-        (status = 200, body = OpenedForEdit),
-        (status = 400, description = "the file0 document is not a parseable PDF"),
-        (status = 401, description = "not signed in with a suite token"),
-        (status = 403, description = "not authorized on the document in file0"),
-        (status = 404, description = "no such document or viewable rendition"),
-        (status = 500, description = "FILE0_URL not configured"),
-    ))]
-pub async fn open(
-    State(st): State<AppState>,
-    session: Session,
-    headers: HeaderMap,
-    Path(doc): Path<Uuid>,
-) -> Result<Json<OpenedForEdit>> {
-    let user = crate::auth::require_user(&session).await?;
-    let (client, token) = ctx(&st, &session).await?;
-
-    // Read the viewable (pdf) rendition from file0 and parse it.
-    let (bytes, _fingerprint) = client.read_viewable(&token, doc).await?;
-    let ctx = DocCtx::open(&bytes)
-        .map_err(|_| AppError::BadRequest("the file0 document is not a parseable PDF"))?;
-    let pages = ctx.page_count();
-
-    // Take the live edit lock on the `pdf` rendition before creating the working
-    // copy, so a second editor is turned away up front (409) rather than finding
-    // out only when its save is refused. The client heartbeats it while editing and
-    // releases it on close (`…/lock`).
-    client.acquire_lock(&token, doc, PDF).await?;
-
-    // Title is just a label on the working copy; file0 stays authoritative.
-    let title = headers
-        .get("x-title")
-        .and_then(|v| v.to_str().ok())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Document")
-        .to_string();
-
-    let working_id = crate::routes::documents::insert_owned(&st, &user, &title, &bytes, pages).await?;
-    Ok(Json(OpenedForEdit { working_id, file0_id: doc, pages: pages as i64 }))
-}
-
-/// `POST /v1/file0/documents/{id}/from/{working}` — save a pdf0 working document's
-/// current PDF back onto the file0 document `id` as its `pdf` rendition (a new
-/// version), with lineage. Pair of `…/open`. The caller must hold the working copy
-/// (their own store) and `edit` on the file0 document (enforced by file0).
-#[utoipa::path(post, path = "/v1/file0/documents/{id}/from/{working}", tag = "content-plane",
-    responses(
-        (status = 200, body = RenderOut),
-        (status = 401, description = "not signed in with a suite token"),
-        (status = 403, description = "not authorized to edit the document in file0"),
-        (status = 404, description = "no such working document or file0 document"),
-        (status = 500, description = "FILE0_URL not configured"),
-    ))]
-pub async fn save(
-    State(st): State<AppState>,
-    session: Session,
-    Path((doc, working)): Path<(Uuid, Uuid)>,
-) -> Result<Json<RenderOut>> {
-    let user = crate::auth::require_user(&session).await?;
-    let (client, token) = ctx(&st, &session).await?;
-
-    // The working copy is the caller's own pdf0 document — require view on it.
-    crate::routes::documents::require_view(&st, &user, working).await?;
-    let wdoc = st
-        .store
-        .read(user.tenant_id, working)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    let n = wdoc.bytes.len();
-    let pages = DocCtx::open(&wdoc.bytes)
-        .map(|c| c.page_count() as i64)
-        .unwrap_or(0);
-
-    // Record lineage against file0's source rendition (fall back to any rendition).
-    let rends = client.list_renditions(&token, doc).await?;
-    let source = rends
-        .iter()
-        .find(|r| r.format == SOURCE)
-        .or_else(|| rends.first())
-        .ok_or(AppError::NotFound)?;
-
-    client
-        .put_rendition(&token, doc, PDF, wdoc.bytes, EDIT_CAPABILITY, source.id)
-        .await?;
-    Ok(Json(RenderOut {
-        format: PDF.to_string(),
-        bytes: n,
-        pages,
-    }))
+/// Build a per-request file0-backed document store for the caller: the file0 client
+/// plus the caller's forwarded token. pdf0 keeps no store of its own — every document
+/// operation (list/read/write/create) runs against file0 as this user, which
+/// authorizes it, so file0 is the single store (see [`File0Store`]).
+pub async fn store_for(st: &AppState, session: &Session) -> Result<File0Store> {
+    let (client, token) = ctx(st, session).await?;
+    Ok(File0Store::new(client.clone(), token))
 }
 
 /// `POST /v1/file0/documents/{id}/lock` — acquire or refresh this editor's live
@@ -545,4 +484,109 @@ pub async fn page_png(
         ],
         png.to_vec(),
     ))
+}
+
+/// A [`crate::store::DocumentStore`] backed by **file0** over HTTP, carrying one
+/// caller's token. Built per request (the token is the caller's own), so pdf0 keeps
+/// no documents of its own — file0 is the single store, and authorizes every call by
+/// that token (a 403/404 from file0 surfaces unchanged). The optional edit lock
+/// (`…/lock`) serialises writers; file0's rendition version is the concurrency token.
+pub struct File0Store {
+    client: Client,
+    token: String,
+}
+
+impl File0Store {
+    pub fn new(client: Client, token: String) -> Self {
+        Self { client, token }
+    }
+
+    /// Create a new file0 document from PDF bytes; the caller owns it in file0.
+    pub async fn create(&self, title: &str, bytes: Vec<u8>) -> Result<Uuid> {
+        self.client.create_document(&self.token, title, bytes).await
+    }
+}
+
+/// The version from a `read_viewable` fingerprint (`file0:{format}@{version}`).
+fn version_of(fingerprint: &str) -> i64 {
+    fingerprint
+        .rsplit('@')
+        .next()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+#[async_trait::async_trait]
+impl crate::store::DocumentStore for File0Store {
+    async fn read(&self, _tenant: Uuid, id: Uuid) -> Result<Option<crate::store::StoredDoc>> {
+        let (bytes, fingerprint) = match self.client.read_viewable(&self.token, id).await {
+            Ok(v) => v,
+            Err(AppError::NotFound) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let title = self.client.doc_title(&self.token, id).await.unwrap_or_default();
+        Ok(Some(crate::store::StoredDoc {
+            title,
+            format: PDF.to_string(),
+            bytes,
+            version: version_of(&fingerprint),
+        }))
+    }
+
+    async fn head(&self, tenant: Uuid, id: Uuid) -> Result<Option<crate::store::DocSummary>> {
+        // file0 has no single-document metadata endpoint, so read the bytes and
+        // derive the page count (the same thing every stored-bytes consumer does).
+        let Some(doc) = self.read(tenant, id).await? else {
+            return Ok(None);
+        };
+        let byte_len = doc.bytes.len() as i32;
+        let page_count = DocCtx::open(&doc.bytes).map(|c| c.page_count()).unwrap_or(0);
+        Ok(Some(crate::store::DocSummary {
+            id,
+            title: doc.title,
+            format: PDF.to_string(),
+            byte_len,
+            page_count,
+            created_at: String::new(),
+            version: doc.version,
+        }))
+    }
+
+    async fn list(&self, _tenant: Uuid) -> Result<Vec<crate::store::DocSummary>> {
+        let docs = self.client.list_documents(&self.token).await?;
+        Ok(docs
+            .into_iter()
+            .map(|d| crate::store::DocSummary {
+                id: d.id,
+                title: d.title,
+                format: PDF.to_string(),
+                byte_len: 0,
+                page_count: 0,
+                created_at: d.created_at,
+                version: 0,
+            })
+            .collect())
+    }
+
+    async fn write(
+        &self,
+        _tenant: Uuid,
+        id: Uuid,
+        body: crate::store::DocBody<'_>,
+        _expected: i64,
+    ) -> Result<crate::store::Written> {
+        // The edit lock gives single-writer semantics; file0's own optimistic guard
+        // on the rendition PUT is the backstop — a lost race (or another editor's
+        // live lock) comes back as 409, surfaced here as a store Conflict.
+        let source = self.client.source_rendition(&self.token, id).await?;
+        match self
+            .client
+            .put_rendition(&self.token, id, PDF, body.bytes.to_vec(), EDIT_CAPABILITY, source)
+            .await
+        {
+            Ok(version) => Ok(crate::store::Written::Ok(version)),
+            Err(AppError::Conflict(_)) => Ok(crate::store::Written::Conflict),
+            Err(e) => Err(e),
+        }
+    }
 }
