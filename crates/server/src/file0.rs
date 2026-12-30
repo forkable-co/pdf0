@@ -137,6 +137,32 @@ impl Client {
         Ok((bytes, fingerprint))
     }
 
+    /// Acquire (or refresh) the advisory edit lock on a document's `format`
+    /// rendition, so this editor holds it live while editing in place. A `409`
+    /// (another editor holds it) surfaces as `AppError::Conflict`.
+    async fn acquire_lock(&self, token: &str, doc: Uuid, format: &str) -> Result<()> {
+        let resp = self
+            .http
+            .post(self.url(&format!("/v1/documents/{doc}/locks/{format}")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(net)?;
+        check(resp.status())
+    }
+
+    /// Release this editor's edit lock on `format` (idempotent on file0's side).
+    async fn release_lock(&self, token: &str, doc: Uuid, format: &str) -> Result<()> {
+        let resp = self
+            .http
+            .delete(self.url(&format!("/v1/documents/{doc}/locks/{format}")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(net)?;
+        check(resp.status())
+    }
+
     /// Create or replace a rendition, recording its lineage (produced-by capability
     /// + the source it derives from).
     async fn put_rendition(
@@ -178,6 +204,7 @@ fn check(status: reqwest::StatusCode) -> Result<()> {
         401 => Err(AppError::Unauthorized),
         403 => Err(AppError::Forbidden),
         404 => Err(AppError::NotFound),
+        409 => Err(AppError::Conflict("the document is being edited by someone else")),
         other => Err(AppError::Internal(anyhow::anyhow!(
             "file0 returned HTTP {other}"
         ))),
@@ -320,6 +347,12 @@ pub async fn open(
         .map_err(|_| AppError::BadRequest("the file0 document is not a parseable PDF"))?;
     let pages = ctx.page_count();
 
+    // Take the live edit lock on the `pdf` rendition before creating the working
+    // copy, so a second editor is turned away up front (409) rather than finding
+    // out only when its save is refused. The client heartbeats it while editing and
+    // releases it on close (`…/lock`).
+    client.acquire_lock(&token, doc, PDF).await?;
+
     // Title is just a label on the working copy; file0 stays authoritative.
     let title = headers
         .get("x-title")
@@ -380,6 +413,38 @@ pub async fn save(
         bytes: n,
         pages,
     }))
+}
+
+/// `POST /v1/file0/documents/{id}/lock` — acquire or refresh this editor's live
+/// edit lock on the document's `pdf` rendition. Called when opening for edit and as
+/// a heartbeat while the editor is open, so the lease never lapses mid-session. A
+/// `409` means another editor holds it.
+#[utoipa::path(post, path = "/v1/file0/documents/{id}/lock", tag = "content-plane",
+    responses((status = 204), (status = 401), (status = 403), (status = 409), (status = 500)))]
+pub async fn lock(
+    State(st): State<AppState>,
+    session: Session,
+    Path(doc): Path<Uuid>,
+) -> Result<axum::http::StatusCode> {
+    crate::auth::require_user(&session).await?;
+    let (client, token) = ctx(&st, &session).await?;
+    client.acquire_lock(&token, doc, PDF).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /v1/file0/documents/{id}/lock` — release this editor's live edit lock on
+/// close. Idempotent: releasing a lock you do not hold still succeeds.
+#[utoipa::path(delete, path = "/v1/file0/documents/{id}/lock", tag = "content-plane",
+    responses((status = 204), (status = 401), (status = 500)))]
+pub async fn unlock(
+    State(st): State<AppState>,
+    session: Session,
+    Path(doc): Path<Uuid>,
+) -> Result<axum::http::StatusCode> {
+    crate::auth::require_user(&session).await?;
+    let (client, token) = ctx(&st, &session).await?;
+    client.release_lock(&token, doc, PDF).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 /// The file0 client + the caller's forwarded token, or an error if file0 isn't
