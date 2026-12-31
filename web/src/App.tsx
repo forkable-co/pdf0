@@ -288,9 +288,12 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
           onSignOut={signOut}
         />
       )}
-      <div className="locale-bar" style={{ display: "flex", justifyContent: "flex-end", padding: "4px 8px" }}>
-        <LocalePicker className="locale-picker" />
-      </div>
+      {/* Standalone only: the suite shell owns the account chrome + language setting. */}
+      {!EMBEDDED && (
+        <div className="locale-bar" style={{ display: "flex", justifyContent: "flex-end", padding: "4px 8px" }}>
+          <LocalePicker className="locale-picker" />
+        </div>
+      )}
       {editing ? (
         <Editor
           key={editing.id}
