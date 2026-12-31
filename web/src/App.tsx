@@ -40,7 +40,7 @@ import { SignaturesPanel } from "./SignaturesPanel";
 import { PrepressPanel } from "./PrepressPanel";
 import { OcrPanel } from "./OcrPanel";
 import type { RibbonItem, ToolMode } from "./ribbonLayout";
-import { t, tn } from "./i18n";
+import { t, tn, LocalePicker } from "./i18n";
 
 /** The products this deployment can reach, for the suite launcher. Standalone,
  *  pdf0 is the only entitled app; an umbrella/suite deploy populates the siblings
@@ -287,6 +287,12 @@ function Workspace({ email, onSignOut }: { email: string; onSignOut: () => void 
           user={{ name: email || t("Account"), email: email || undefined }}
           onSignOut={signOut}
         />
+      )}
+      {/* Standalone only: the suite shell owns the account chrome + language setting. */}
+      {!EMBEDDED && (
+        <div className="locale-bar" style={{ display: "flex", justifyContent: "flex-end", padding: "4px 8px" }}>
+          <LocalePicker className="locale-picker" />
+        </div>
       )}
       {editing ? (
         <Editor
