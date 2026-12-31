@@ -8,11 +8,19 @@
 FROM node:22-bookworm AS web
 WORKDIR /src
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
-RUN corepack enable && corepack prepare pnpm@10 --activate
+RUN corepack enable && corepack prepare pnpm@10 --activate \
+ && apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 # Whole context so gen:api:check can read ../openapi.json. .dockerignore keeps
 # target/, node_modules/ and dist/ out.
 COPY . .
 WORKDIR /src/web
+# Embed the shared 0-i18n catalogs at the pinned rev (.0-i18n-ref). Without a
+# 0-i18n checkout the SPA builds English-only; I18N_STRICT makes that a hard
+# error so a release image can never silently ship without translations.
+RUN git clone --quiet https://github.com/forkable-co/0-i18n /0-i18n \
+ && git -C /0-i18n checkout --quiet "$(cat .0-i18n-ref)"
+ENV ZERO_I18N_DIR=/0-i18n I18N_STRICT=1
 RUN pnpm install --frozen-lockfile && pnpm build
 
 # --- Stage 2: build the server ---------------------------------------------------
