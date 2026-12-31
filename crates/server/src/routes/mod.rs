@@ -135,8 +135,10 @@ pub fn router(
     // with 200 so the app boots and routes client-side. index.html is read once at
     // startup; if the frontend isn't built it is absent and /app paths 404,
     // leaving the API unaffected.
-    let index_html =
-        std::fs::read_to_string(format!("{web_dist}/index.html")).ok().map(inject_suite_widget).map(inject_suite_locales);
+    let i18n_dir = std::env::var("I18N_DIR").unwrap_or_else(|_| format!("{web_dist}/i18n"));
+        let index_html =
+        std::fs::read_to_string(format!("{web_dist}/index.html")).ok().map(inject_suite_widget).map(inject_suite_locales)
+        .map(|h| inject_suite_locales_index(h, &i18n_dir));
     let spa_fallback = move |uri: axum::http::Uri| {
         let html = index_html.clone();
         async move {
@@ -197,6 +199,7 @@ pub fn router(
             "/v1/file0/documents/{id}/lock",
             post(crate::file0::lock).delete(crate::file0::unlock),
         )
+        .nest_service("/app/i18n", ServeDir::new(&i18n_dir))
         .fallback(spa_fallback)
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
         // Runs inside the session layer (so `Session` is available): when id0 is
@@ -217,6 +220,33 @@ pub fn router(
 /// language picker to exactly the locales this install enables. Unset or empty =>
 /// returned unchanged (the app offers every embedded locale). English is always
 /// available regardless. Values are operator-set env, not user input.
+/// Inject the central-serving locale index into the served index.html.
+///
+/// Central serving does not bake catalogs into the image: an init-container (the
+/// 0-i18n catalog image) writes the enabled locales to the I18N_DIR volume, whose
+/// `locales.json` ([{locale,name}]) we serve at <base>/i18n and also inject here as
+/// `window.__SUITE_LOCALES_INDEX__` so the runtime can build the picker before any
+/// catalog fetch. Absent (an embedded/standalone build) => returned unchanged and
+/// the SPA uses its bundled index. The file is operator-provisioned, not user input.
+fn inject_suite_locales_index(html: String, i18n_dir: &str) -> String {
+    let Ok(raw) = std::fs::read_to_string(format!("{i18n_dir}/locales.json")) else {
+        return html;
+    };
+    let raw = raw.trim();
+    if raw.is_empty() || raw == "[]" {
+        return html;
+    }
+    let snippet = format!("<script>window.__SUITE_LOCALES_INDEX__={raw};</script>");
+    match html.rfind("</head>") {
+        Some(i) => {
+            let mut s = html;
+            s.insert_str(i, &snippet);
+            s
+        }
+        None => format!("{snippet}{html}"),
+    }
+}
+
 fn inject_suite_locales(html: String) -> String {
     let Ok(raw) = std::env::var("SUITE_LOCALES") else {
         return html;
